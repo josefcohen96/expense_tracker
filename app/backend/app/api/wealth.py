@@ -228,7 +228,11 @@ async def api_wealth_import_ibi_statement(file: UploadFile = File(...), portfoli
     try:
         return statement.import_statement(conn, parsed, portfolio_id, IBI_PORTFOLIO_NAME)
     except statement.AlreadyImported as exc:
-        raise HTTPException(422, f"הדוח של {exc.date.strftime('%d/%m/%Y')} כבר נקלט") from exc
+        day = exc.date.strftime("%d/%m/%Y")
+        if exc.date.date() == exc.last.date():
+            raise HTTPException(422, f"הדוח של {day} כבר נקלט") from exc
+        raise HTTPException(422, f"הדוח של {day} ישן מהנתונים שכבר בתיק (עד {exc.last.strftime('%d/%m/%Y')}). "
+                                 "כדי להוסיף חודשים קודמים: מחקו את התיק והעלו את הדוחות מהישן לחדש") from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     except RuntimeError as exc:  # the books did not close on the statement's total: nothing was written

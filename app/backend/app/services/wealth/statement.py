@@ -9,6 +9,13 @@ ways and a date inside Hebrew text is read reversed too. Only lines starting wit
 a digit carry data: page 1 holds the holdings (one line each, then the total), the
 following pages the month's movements.
 
+IBI's page background can carry the text of another, old statement (a leftover in
+their template, repeated on every page). Its lines look like data, so a line only
+counts when it belongs to this statement: a holdings line's share of the portfolio
+must match its value against the statement's total, and a movement must be dated
+inside the statement's period. The rest is dropped silently — but the lines kept
+must add up to 100% of the portfolio, or the statement is refused.
+
 The first statement of a portfolio opens it (a deposit of the total, one BUY per
 security at the statement price with the statement's own cost as `basis_ils`).
 A later one adds the month's dividends and fees, then closes whatever the ledger
@@ -34,6 +41,7 @@ ACCOUNT_FEE = "ACCOUNT_FEE"
 USD_CASH_PAPER = "00099028"
 STATEMENT_HOUR = 12  # every statement row is timestamped at noon of its day
 INVARIANT_TOLERANCE = 0.05
+MOVEMENT_WINDOW_DAYS = 62  # a movement older than this before the statement date is not this statement's
 
 KW_STATEMENT = "מצב חשבונך"
 KW_TOTAL = 'סה"כ'
@@ -56,9 +64,10 @@ class StatementError(ValueError):
 class AlreadyImported(ValueError):
     """The statement is not newer than the portfolio's last row."""
 
-    def __init__(self, when: pd.Timestamp) -> None:
-        super().__init__(f"statement of {when.date()} is not newer than the portfolio")
+    def __init__(self, when: pd.Timestamp, last: pd.Timestamp) -> None:
+        super().__init__(f"statement of {when.date()} is not newer than the portfolio (last row {last.date()})")
         self.date = when
+        self.last = last
 
 
 @dataclass(frozen=True)
@@ -182,11 +191,33 @@ def _is_tax_paper(paper: str) -> bool:
     return paper.startswith(("0999", "999"))
 
 
+def _header(lines: list[str]) -> tuple[pd.Timestamp | None, float | None]:
+    """The statement's date and total: the two lines everything else is checked against."""
+    date = total = None
+    for raw in lines:
+        line = raw.strip()
+        if date is None and _has(line, KW_STATEMENT):
+            date = _statement_date(line)
+        elif line and line[0].isdigit() and _has(line, KW_TOTAL):
+            nums, _rest = _leading_numbers(line.split())
+            if nums:
+                total = nums[-1]
+    return date, total
+
+
 def parse_statement(lines: list[str]) -> Statement:
     """Pure: the statement's date, USD rate, total, holdings, dividends and fees."""
-    date = None
-    total = None
+    date, total = _header(lines)
+    if date is None or total is None:
+        raise StatementError("not an IBI monthly statement")
+    earliest = date - pd.Timedelta(days=MOVEMENT_WINDOW_DAYS)
+
+    def ours(nums: list[float]) -> bool:
+        """A holdings-table line opens with its share (%) and value: they must agree with the total."""
+        return len(nums) >= 2 and abs(nums[1] - nums[0] * total / 100) <= total * 1e-4 + 0.02
+
     fx = None
+    shares = 0.0  # of the lines kept: they must make up the whole portfolio
     raw_holdings: list[tuple[str, str, float, float, float, float]] = []  # name, paper, qty, price, cost, value
     dividends: dict[tuple[pd.Timestamp, str], Dividend] = {}
     fees: list[Fee] = []
@@ -194,9 +225,6 @@ def parse_statement(lines: list[str]) -> Statement:
 
     for raw in lines:
         line = raw.strip()
-        if date is None and _has(line, KW_STATEMENT):
-            date = _statement_date(line)
-            continue
         if not line or not line[0].isdigit():
             continue
         tokens = line.split()
@@ -204,6 +232,11 @@ def parse_statement(lines: list[str]) -> Statement:
             continue  # a numbered note ("1.", "12.") in the statement's small print
 
         if _MOVE_DATE.match(tokens[0]):  # a movement line
+            try:
+                if not earliest < _move_date(tokens[-1]) <= date:
+                    continue  # another period's: not this statement
+            except ValueError:
+                pass
             if len(tokens) < 9 or not all(_is_number(t) for t in tokens[1:6]):
                 unparsed.append(raw)
                 continue
@@ -235,13 +268,13 @@ def parse_statement(lines: list[str]) -> Statement:
             continue
 
         if _has(line, KW_TOTAL):
-            nums, _rest = _leading_numbers(tokens)
-            if nums:
-                total = nums[-1]
             continue
+        nums, rest = _leading_numbers(tokens)
+        if not ours(nums):
+            continue  # another statement's holdings table
+        shares += nums[0]
         if _has(line, KW_CASH) or _has(line, KW_RECEIVABLE):
             continue  # money: part of the cash the total implies
-        nums, rest = _leading_numbers(tokens)
         if not rest or not rest[-1].isdigit():
             unparsed.append(raw)
             continue
@@ -258,8 +291,8 @@ def parse_statement(lines: list[str]) -> Statement:
         _share, value, cost, price, quantity = nums
         raw_holdings.append((" ".join(rest[:-1]), paper, quantity, price / 100, cost, value))
 
-    if date is None or total is None:
-        raise StatementError("not an IBI monthly statement")
+    if abs(shares - 100) > 1:  # the total was misread, or the table is not this statement's
+        raise StatementError(f"the holdings table covers {shares:.2f}% of the statement's total")
     if fx is None:  # no USD cash line: the rate any dollar holding implies
         ratios = sorted(value / (qty * price) for _n, _p, qty, price, _c, value in raw_holdings if qty * price > 0)
         dollar = [r for r in ratios if r > 1.5]
@@ -295,7 +328,7 @@ def import_statement(conn: sqlite3.Connection, st: Statement, portfolio_id: str 
         raise ValueError(f"{portfolio_id!r} is not a self-directed portfolio")
     when = _at_noon(st.date)
     if len(ledger) and when <= ledger["timestamp"].max():
-        raise AlreadyImported(st.date)
+        raise AlreadyImported(st.date, ledger["timestamp"].max())
     fx = st.fx
     if fx is None:
         cached = load_fx(conn, end=st.date)

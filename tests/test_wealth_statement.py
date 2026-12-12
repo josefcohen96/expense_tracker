@@ -61,7 +61,7 @@ def first_statement(visual: bool = True) -> list[str]:
 def second_statement(visual: bool = True) -> list[str]:
     return [
         _date_line(SECOND, visual),
-        "31.87 2,523.40 2,210.00 6200.00 11.00  COCA-COLA (KO) 11110001",
+        "29.87 2,523.40 2,210.00 6200.00 11.00  COCA-COLA (KO) 11110001",
         "28.47 2,405.00 1,800.00 26000.00 2.50  TAIWAN SEMI(TSM 11110002",
         f"12.07 1,020.00 900.00 5100.00 20.00  {heb('טבע', visual)} 62900004",
         f"25.21 2,130.00 {heb('יתרה כספית', visual)}",
@@ -161,7 +161,8 @@ def test_ticker_rules():
 
 
 def test_rate_from_a_dollar_holding_when_there_is_no_usd_cash_line():
-    lines = [line for line in first_statement() if "00099028" not in line]
+    # the dollars sit in the shekel balance instead, so the table still makes up the total
+    lines = [line.replace("1.26 100.00", "3.56 282.50") for line in first_statement() if "00099028" not in line]
     assert statement.parse_statement(lines).fx == pytest.approx(3.65)
 
 
@@ -243,9 +244,7 @@ def test_the_same_statement_twice_writes_nothing(conn):
 
 
 def test_a_statement_that_does_not_add_up_writes_nothing(conn):
-    lines = [line.replace("7,947.40", "9,947.40") if "7,947.40" in line else line for line in first_statement()]
-    st = statement.parse_statement(lines)
-    statement.import_statement(conn, st)  # an opening always closes: the deposit is the total
+    statement.import_statement(conn, statement.parse_statement(first_statement()))
     later = statement.parse_statement(second_statement())
     broken = statement.Statement(later.date, later.fx, later.total_ils, later.holdings[:1] * 2,
                                  later.dividends, later.fees, later.unparsed)  # KO twice: cannot reconcile
@@ -383,3 +382,49 @@ def test_conversion_spread_is_ibis_point_seven_percent():
     from app.backend.app.services.wealth.config import IBI_COSTS, SHADOW_COSTS
 
     assert IBI_COSTS.fx_spread_pct == SHADOW_COSTS.fx_spread_pct == 0.007
+
+
+def test_route_says_why_an_older_statement_is_refused(app_client, wealth_db, monkeypatch):
+    """A statement older than the portfolio's last row was never imported: the message must not say it was."""
+    live = _live_statement_module()
+    monkeypatch.setattr(live, "extract_lines", lambda _bytes: second_statement())
+    assert _upload(app_client).status_code == 200
+    before = wealth_db.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0]
+
+    monkeypatch.setattr(live, "extract_lines", lambda _bytes: first_statement())
+    older = _upload(app_client)
+    assert older.status_code == 422
+    detail = older.json()["detail"]
+    assert "כבר נקלט" not in detail
+    assert detail.startswith("הדוח של 30/09/2026 ישן מהנתונים שכבר בתיק (עד 30/10/2026)")
+    assert wealth_db.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0] == before
+
+
+# -- another statement's text in the page background ---------------------------------------------
+
+def _foreign_block() -> list[str]:
+    """What IBI's page template can carry: an old statement of another size, its Hebrew unreadable."""
+    return [
+        "       : 0202/60/03",
+        "12.00 6,000.00 5,500.00 30000.00 20.00  11220001",
+        "8.00 4,000.00 4,400.00 4000.00 100.00 ACME CORP (ACME) 11220002",
+        "73.44 36,720.00 30,000.00 6000.00 100.00  COCA-COLA (KO) 11110001",
+        "6.56 3,280.00  ",
+        "100.00 50,000.00",
+        "02/06/20 100.00 0.00 0.00 4,100.00 100.00 ACME CORP (ACME) 1220002 01/06/20",
+        "09/06/20 20.00 0.00 0.00 29,500.00 20.00 /  1220001 01/06/20",
+    ]
+
+
+@pytest.mark.parametrize("make", [first_statement, second_statement], ids=["opening", "later"])
+def test_another_statements_lines_on_every_page_are_ignored(make):
+    clean = statement.parse_statement(make())
+    noisy = statement.parse_statement(_foreign_block() + make()[:5] + _foreign_block() + make()[5:] + _foreign_block())
+    assert noisy == clean
+    assert noisy.unparsed == clean.unparsed
+
+
+def test_a_table_that_does_not_make_up_the_total_is_refused():
+    lines = [line.replace("7,947.40", "9,947.40") if "7,947.40" in line else line for line in first_statement()]
+    with pytest.raises(statement.StatementError):
+        statement.parse_statement(lines)

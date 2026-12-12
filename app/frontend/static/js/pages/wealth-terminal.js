@@ -463,9 +463,44 @@
         },
     };
 
+    // The floating reading at the hovered day: the visible lines from the highest down,
+    // and between each two neighbours the gap that the eye sees on the chart.
+    var tip = document.createElement('div');
+    tip.className = 'wl-tip';
+    tip.dir = 'rtl';
+    tip.hidden = true;
+    function hideTip() { tip.hidden = true; }
+    function showTip(c, index, caretX) {
+        var pctMode = state.metric === 'pct';
+        var show = function (v) { return pctMode ? pct(v / 100) : money(v, state.currency); };
+        var gap = function (v) { return pctMode ? pct(v / 100, 1, false) : money(v, state.currency); };
+        var rows = [];
+        c.data.datasets.forEach(function (ds, i) {
+            var v = ds.data[index];
+            if (c.isDatasetVisible(i) && finite(v)) rows.push({ name: ds.label, color: ds.borderColor, value: v });
+        });
+        if (!rows.length) { hideTip(); return; }
+        rows.sort(function (a, b) { return b.value - a.value; });
+        var d = c.data.labels[index] || '';
+        var html = '<div class="wl-tip-date">' + num(d.length === 10 ? displayDate(d) : d) + '</div>';
+        rows.forEach(function (row, i) {
+            if (i) html += '<div class="wl-tip-gap">' + num(gap(rows[i - 1].value - row.value)) + ' פער</div>';
+            html += '<div class="wl-tip-row">' + dot(row.color) + '<span class="wl-tip-name" dir="auto">' + esc(row.name) +
+                '</span>' + num(show(row.value)) + '</div>';
+        });
+        tip.innerHTML = html;
+        tip.hidden = false;
+        // Beside the guide line, on the side with more room; never over the hovered day itself.
+        var area = c.chartArea;
+        var left = caretX > (area.left + area.right) / 2 ? caretX - tip.offsetWidth - 12 : caretX + 12;
+        tip.style.left = Math.max(0, Math.min(left, c.width - tip.offsetWidth)) + 'px';
+        tip.style.top = area.top + 'px';
+    }
+
     function renderChart() {
         if (!state.data || typeof window.Chart === 'undefined') return;
         destroyChart();
+        hideTip();
         renderPills();
         var lines = drawable();
         var labels = allDates(lines);
@@ -506,8 +541,13 @@
                         enabled: false,
                         external: function (ctx) {
                             var t = ctx.tooltip;
-                            if (!t || t.opacity === 0 || !t.dataPoints || !t.dataPoints.length) updatePills(null);
-                            else updatePills(t.dataPoints[0].dataIndex);
+                            if (!t || t.opacity === 0 || !t.dataPoints || !t.dataPoints.length) {
+                                updatePills(null);
+                                hideTip();
+                            } else {
+                                updatePills(t.dataPoints[0].dataIndex);
+                                showTip(ctx.chart, t.dataPoints[0].dataIndex, t.caretX);
+                            }
                         },
                     },
                 },
@@ -552,12 +592,14 @@
         updatePills(null);
     }
     var chartBox = $('.wl-chart');
+    chartBox.appendChild(tip);
     ['mouseleave', 'touchend', 'touchcancel'].forEach(function (type) {
         chartBox.addEventListener(type, function () {
             if (!chart) return;
             chart.tooltip.setActiveElements([], { x: 0, y: 0 });
             chart.update('none');
             updatePills(null);
+            hideTip();
         }, { passive: true });
     });
 

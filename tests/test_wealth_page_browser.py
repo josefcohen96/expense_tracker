@@ -4,6 +4,7 @@ Opens /wealth in headless Chromium (Playwright) against the app served by uvicor
 port, with the shared test DB (auth off = Yosef). Skips itself when Playwright or its
 Chromium is not installed, like the other browser suites.
 """
+import os
 import re
 import socket
 import sqlite3
@@ -347,6 +348,45 @@ def test_two_statements_at_once(browser, live_server, market, viewport):
         expect(panel.locator(".wl-failed")).to_contain_text("notes.pdf")
         expect(page.locator("#qa-toast")).to_contain_text("נקלטו 2 דוחות")
         assert len(posted) == 1 and b"sep.pdf" in posted[0] and b"aug.pdf" in posted[0]
+        assert errors == [], errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("viewport", ["phone", "desktop"])
+def test_hovering_the_chart_shows_the_lines_and_the_gaps_between_them(browser, live_server, market, viewport):
+    context, page, errors = _open(browser, live_server, viewport)
+    try:
+        expect(page.locator("[data-step='GROSS'] .wl-step-value")).to_have_text(re.compile(r"%"), timeout=TIMEOUT)
+        tip = page.locator(".wl-chart .wl-tip")
+        expect(tip).to_be_hidden()
+        canvas = page.locator("#wealth-chart")
+        canvas.scroll_into_view_if_needed()
+        box = canvas.bounding_box()
+        page.mouse.move(box["x"] + box["width"] * 0.7, box["y"] + box["height"] * 0.5)
+        expect(tip).to_be_visible(timeout=TIMEOUT)
+
+        rows = tip.locator(".wl-tip-row")
+        assert rows.count() >= 2
+        expect(tip.locator(".wl-tip-gap")).to_have_count(rows.count() - 1)  # one gap between each two neighbours
+        assert re.fullmatch(r"\d{2}/\d{2}/\d{4}", _text(page, ".wl-tip-date"))
+        assert "פער" in tip.locator(".wl-tip-gap").first.inner_text()
+        # It stays inside the chart, and beside the hovered day rather than over it.
+        tip_box, chart_box = tip.bounding_box(), page.locator(".wl-chart").bounding_box()
+        assert tip_box["x"] >= chart_box["x"] - 1
+        assert tip_box["x"] + tip_box["width"] <= chart_box["x"] + chart_box["width"] + 1
+        shot = os.environ.get("WEALTH_TIP_SHOTS")
+        if shot:
+            page.screenshot(path=os.path.join(shot, f"tip-{viewport}.png"))
+
+        # A hidden line leaves the tooltip with it.
+        before = rows.count()
+        page.locator(".wl-pill").first.click()
+        page.mouse.move(box["x"] + box["width"] * 0.3, box["y"] + box["height"] * 0.5)
+        expect(rows).to_have_count(before - 1, timeout=TIMEOUT)
+
+        page.mouse.move(2, 2)
+        expect(tip).to_be_hidden(timeout=TIMEOUT)
         assert errors == [], errors
     finally:
         context.close()

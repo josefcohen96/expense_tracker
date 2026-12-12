@@ -460,6 +460,9 @@
 .wealth .wl-result ul { list-style: none; margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
 .wealth .wl-result li::before { content: "· "; color: var(--wl-faint); }
 .wealth .wl-result .wl-estimated { color: var(--wl-gold); }
+.wealth .wl-result .wl-statement + .wl-statement,
+.wealth .wl-result .wl-failed { margin-top: 8px; }
+.wealth .wl-result .wl-failed { color: var(--wl-down); overflow-wrap: anywhere; }
 .wealth .wl-result details { margin-top: 6px; color: var(--wl-muted); }
 .wealth .wl-result summary { cursor: pointer; }
 .wealth .wl-result pre {

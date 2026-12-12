@@ -207,36 +207,55 @@ async def api_wealth_import_ibi(file: UploadFile = File(...), portfolio_id: str 
 
 
 @router.post("/import/ibi-statement")
-async def api_wealth_import_ibi_statement(file: UploadFile = File(...), portfolio_id: str = Form("ibi-spark"),
+async def api_wealth_import_ibi_statement(file: list[UploadFile] = File(...), portfolio_id: str = Form("ibi-spark"),
                                           conn: sqlite3.Connection = Depends(get_db_conn)) -> dict:
-    """IBI's monthly PDF statement: opens the portfolio, or brings it up to the statement date.
+    """IBI's monthly PDF statements, one or many, old or new: each settles on its own date.
 
-    The portfolio ends up worth the statement's total on its date; what the movement
-    lines cannot explain is closed with estimated rows (listed in `estimated`).
+    Files are imported oldest first, each in its own transaction; one that fails does not
+    stop the others (`failed`). Each portfolio day ends up worth its statement's total;
+    what the movement lines cannot explain is closed with estimated rows (`estimated`).
+    With nothing imported at all, the first failure is the answer.
     """
     from ..services.wealth import statement
 
-    content = await file.read()
-    try:
-        lines = statement.extract_lines(content)
-    except ValueError as exc:
-        raise HTTPException(422, _UNREADABLE_PDF) from exc
-    try:
-        parsed = statement.parse_statement(lines)
-    except statement.StatementError as exc:
-        raise HTTPException(422, _NOT_A_STATEMENT) from exc
-    try:
-        return statement.import_statement(conn, parsed, portfolio_id, IBI_PORTFOLIO_NAME)
-    except statement.AlreadyImported as exc:
-        day = exc.date.strftime("%d/%m/%Y")
-        if exc.date.date() == exc.last.date():
-            raise HTTPException(422, f"הדוח של {day} כבר נקלט") from exc
-        raise HTTPException(422, f"הדוח של {day} ישן מהנתונים שכבר בתיק (עד {exc.last.strftime('%d/%m/%Y')}). "
-                                 "כדי להוסיף חודשים קודמים: מחקו את התיק והעלו את הדוחות מהישן לחדש") from exc
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except RuntimeError as exc:  # the books did not close on the statement's total: nothing was written
-        raise HTTPException(500, f"הדוח לא התאזן, לא נשמר דבר. {exc}") from exc
+    failed: list[tuple[int, int, str, str]] = []  # upload index, status, filename, detail
+    parsed = []
+    for index, upload in enumerate(file):
+        filename = upload.filename or "statement.pdf"
+        content = await upload.read()
+        try:
+            lines = statement.extract_lines(content)
+        except ValueError:
+            failed.append((index, 422, filename, _UNREADABLE_PDF))
+            continue
+        try:
+            parsed.append((index, filename, statement.parse_statement(lines)))
+        except statement.StatementError:
+            failed.append((index, 422, filename, _NOT_A_STATEMENT))
+
+    results = []
+    for index, filename, st in sorted(parsed, key=lambda item: (item[2].date, item[0])):
+        try:
+            result = statement.import_statement(conn, st, portfolio_id, IBI_PORTFOLIO_NAME)
+        except statement.NoLaterStatement as exc:
+            day = exc.date.strftime("%d/%m/%Y")
+            failed.append((index, 422, filename,
+                           f"אחרי {day} יש בתיק רק תנועות מקובץ, בלי דוח חודשי — אי אפשר לשבץ דוח באמצע"))
+            continue
+        except ValueError as exc:
+            failed.append((index, 400, filename, str(exc)))
+            continue
+        except RuntimeError as exc:  # the books did not close on the statement's total: nothing was written
+            failed.append((index, 500, filename, f"הדוח לא התאזן, לא נשמר דבר. {exc}"))
+            continue
+        results.append({"filename": filename, **result})
+
+    failed.sort(key=lambda item: item[0])
+    if not results and failed:
+        _index, status, _filename, detail = failed[0]
+        raise HTTPException(status, detail)
+    return {"statements": results,
+            "failed": [{"filename": filename, "detail": detail} for _i, _s, filename, detail in failed]}
 
 
 @router.post("/import/provident")

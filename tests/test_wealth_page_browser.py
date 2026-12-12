@@ -256,14 +256,15 @@ def test_the_monthly_pdf_statement_upload(browser, live_server, market):
 
     context, page, errors = _open(browser, live_server, "phone")
     try:
-        reply = {
-            "statement_date": "2026-10-30", "total_ils": 8448.4, "opening": False, "holdings": 3, "inserted": 5,
-            "dividends": 1, "fees": 1,
+        reply = {"statements": [{
+            "filename": "ibi.pdf", "statement_date": "2026-10-30", "placement": "latest", "refreshed": False,
+            "total_ils": 8448.4, "opening": False, "holdings": 3, "inserted": 5, "dividends": 1, "fees": 1,
             "estimated": [{"kind": "BUY", "ticker": "KO", "quantity": 1},
                           {"kind": "SELL", "ticker": "ZS", "quantity": 3},
                           {"kind": "DEPOSIT", "amount_ils": 226.29}],
+            "reclosed": None,
             "unparsed": ["20/10/26 500.00 5.00 -229.40 6200.00 1.00 KO US 11110001 19/10/26"],
-        }
+        }], "failed": []}
         posted = []
 
         def fulfil(route):
@@ -292,6 +293,60 @@ def test_the_monthly_pdf_statement_upload(browser, live_server, market):
         # The next action clears the panel
         page.get_by_role("button", name="תיק נייר חדש", exact=True).click()
         expect(panel).to_be_hidden()
+        assert errors == [], errors
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("viewport", ["phone", "desktop"])
+def test_two_statements_at_once(browser, live_server, market, viewport):
+    """Several PDFs in one pick: one request, one dated block per statement, one toast, failures last."""
+    import json
+
+    context, page, errors = _open(browser, live_server, viewport)
+    try:
+        def block(day, placement, **extra):
+            base = {"filename": f"{day}.pdf", "statement_date": day, "placement": placement, "refreshed": False,
+                    "opening": placement in ("opening", "start"), "total_ils": 8000.0, "holdings": 3,
+                    "inserted": 4, "dividends": 0, "fees": 0, "estimated": [], "reclosed": None, "unparsed": []}
+            base.update(extra)
+            return base
+
+        reply = {"statements": [block("2026-08-31", "start", reclosed="2026-10-30"),
+                                block("2026-09-30", "between", dividends=2, fees=1, reclosed="2026-10-30",
+                                      estimated=[{"kind": "DEPOSIT", "amount_ils": 12.5}])],
+                 "failed": [{"filename": "notes.pdf", "detail": "לא זיהיתי דוח חודשי של IBI בקובץ"}]}
+        posted = []
+
+        def fulfil(route):
+            posted.append(route.request.post_data_buffer or b"")
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(reply))
+
+        page.route("**/api/wealth/import/ibi-statement", fulfil)
+        page.route("**/api/wealth/market/refresh", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"written": {}}'))
+        expect(page.get_by_text("אפשר לבחור כמה דוחות יחד, גם ישנים")).to_be_visible(timeout=TIMEOUT)
+        button = page.get_by_role("button", name="דוח חודשי מ-IBI (PDF)", exact=True)
+        with page.expect_file_chooser() as chooser:
+            button.click()
+        assert chooser.value.is_multiple()
+        chooser.value.set_files([
+            {"name": "sep.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 sep"},
+            {"name": "aug.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 aug"},
+        ])
+
+        panel = page.locator("[data-statement-result]")
+        expect(panel).to_be_visible(timeout=TIMEOUT)
+        blocks = panel.locator(".wl-statement")
+        expect(blocks).to_have_count(2)
+        expect(blocks.nth(0)).to_contain_text("ההיסטוריה מתחילה עכשיו ב-")
+        expect(blocks.nth(0)).to_contain_text("31/08/2026")
+        expect(blocks.nth(1)).to_contain_text("שובץ בין הדוחות")
+        expect(blocks.nth(1)).to_contain_text("30/09/2026")
+        expect(blocks.nth(1)).to_contain_text("הפקדה משוערת")
+        expect(panel.locator(".wl-failed")).to_contain_text("notes.pdf")
+        expect(page.locator("#qa-toast")).to_contain_text("נקלטו 2 דוחות")
+        assert len(posted) == 1 and b"sep.pdf" in posted[0] and b"aug.pdf" in posted[0]
         assert errors == [], errors
     finally:
         context.close()

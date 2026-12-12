@@ -7,6 +7,9 @@ so multiple invocations won't duplicate data.
 
 When VAPID keys are configured it also sends the arena pushes (services/push_service.py):
 morning 08:40 and evening 21:00, Asia/Jerusalem. Each run is idempotent per day.
+
+נטו: at 23:30 Asia/Jerusalem (after the US close) it refreshes the wealth price cache,
+only when the wealth ledger has rows. The engine (pandas, yfinance) is imported inside the job.
 """
 
 import logging
@@ -19,6 +22,8 @@ from .. import recurrence
 from . import push_service
 
 logger = logging.getLogger(__name__)
+
+WEALTH_REFRESH_TIME = (23, 30)  # Asia/Jerusalem, after the US close
 
 
 class CronService:
@@ -74,6 +79,18 @@ class CronService:
                     misfire_grace_time=1800,
                 )
 
+        # נטו: nightly price refresh (a no-op while the wealth ledger is empty)
+        scheduler.add_job(
+            self._run_wealth_refresh,
+            id="wealth_prices_refresh",
+            trigger=CronTrigger(hour=WEALTH_REFRESH_TIME[0], minute=WEALTH_REFRESH_TIME[1],
+                                timezone=push_service.TIMEZONE),
+            replace_existing=True,
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=3600,
+        )
+
         scheduler.start()
         self._scheduler = scheduler
         logger.info("CronService started: startup and daily recurrence jobs scheduled.")
@@ -94,6 +111,28 @@ class CronService:
             logger.info("apply_recurring executed: inserted=%s", inserted)
         except Exception:
             logger.exception("apply_recurring failed")
+
+    @staticmethod
+    def _run_wealth_refresh() -> int | None:
+        """Same refresh as POST /api/wealth/market/refresh. Failures are logged, never raised."""
+        try:
+            from ..db import get_connection
+
+            conn = get_connection()
+            try:
+                if conn.execute("SELECT 1 FROM wealth_transactions LIMIT 1").fetchone() is None:
+                    return None
+                from .wealth import market  # lazy: pandas / yfinance
+
+                written = market.refresh_all(conn)
+                total = sum(written.values())
+                logger.info("wealth price refresh executed: rows=%s", total)
+                return total
+            finally:
+                conn.close()
+        except Exception:
+            logger.exception("wealth price refresh failed")
+            return None
 
     @staticmethod
     def _run_push(kind: str) -> None:

@@ -466,7 +466,9 @@ def test_rest_card_mic_can_always_be_stopped(page, live_server, db_conn):
     try:
         page.add_init_script(FAKE_RECOGNITION)
         page.goto(f"{live_server}/workouts")
-        page.evaluate("() => { Spanish.LISTEN.maxMs = 600; Spanish.LISTEN.settleMs = 200; Spanish.ADVANCE.ms = 400; }")
+        # ADVANCE.ms is the window in which the revealed card is asserted below: long enough for
+        # the eight checks on a slow runner (400 ms lost the race against the poll interval)
+        page.evaluate("() => { Spanish.LISTEN.maxMs = 600; Spanish.LISTEN.settleMs = 200; Spanish.ADVANCE.ms = 1500; }")
 
         _start_path(page, "muscle_up")
         page.locator("#arena-done-btn").click()
@@ -521,7 +523,7 @@ def test_rest_card_mic_can_always_be_stopped(page, live_server, db_conn):
         expect(card.locator(".sp-correct")).to_have_text("✓ נכון")
         expect(card.locator("[data-sp-grade]")).to_have_count(0)
         expect(mic).to_have_count(0)
-        expect(card.locator(".sp-card")).to_have_attribute("data-mode", "intro", timeout=3000)
+        expect(card.locator(".sp-card")).to_have_attribute("data-mode", "intro", timeout=5000)
         expect(card).to_contain_text("היי, מה שלומך?")
         expect(card).not_to_contain_text("Hola, ¿cómo estás?")
         expect(card.locator(".sp-card")).to_have_attribute("data-stage", "prompt")
@@ -545,7 +547,7 @@ def test_rest_card_mic_can_always_be_stopped(page, live_server, db_conn):
         expect(card).to_contain_text("Hola, ¿cómo estás?")
         expect(card.locator(".sp-heard.is-wrong")).to_have_text("buenos dias")
         expect(card.locator(".sp-correct")).to_have_count(0)
-        page.wait_for_timeout(700)
+        page.wait_for_timeout(1800)   # longer than ADVANCE.ms: a wrong answer never moves on by itself
         expect(card.locator(".sp-card")).to_have_attribute("data-mode", "intro")
         expect(card.get_by_role("button", name="הבנתי", exact=True)).to_be_visible()
 

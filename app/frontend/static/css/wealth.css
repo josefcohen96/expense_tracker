@@ -1,0 +1,508 @@
+/* נטו — the wealth page. Its own ink-blue look; every rule is scoped under .wealth. */
+
+.wealth {
+  --wl-ink: #0d1219;
+  --wl-panel: #141b25;
+  --wl-raised: #1b2431;
+  --wl-line: #263142;
+  --wl-text: #dbe2ec;
+  --wl-muted: #8492a6;
+  --wl-faint: #5b6779;
+  --wl-gold: #e8b04b;
+  --wl-up: #45c4a0;
+  --wl-down: #f0768b;
+  --wl-violet: #b58cf2;
+
+  color-scheme: dark;
+  background: var(--wl-ink);
+  color: var(--wl-text);
+  font-size: 14px;
+  line-height: 1.45;
+  /* Fill the viewport under the fixed navbar so the light page never shows through. */
+  min-height: calc(100vh - 64px);
+  min-height: calc(100dvh - 64px);
+  -webkit-font-smoothing: antialiased;
+}
+@media (max-width: 1023.98px) {
+  .wealth { min-height: 100vh; min-height: 100dvh; }
+}
+
+/* Visibility by state: data-empty on the root, [hidden] everywhere. */
+.wealth [hidden] { display: none !important; }
+.wealth[data-empty="true"] [data-when="data"],
+.wealth[data-empty="false"] [data-when="empty"] { display: none !important; }
+
+/* The shared mobile section header, dressed in the page's colours. */
+.wealth .mobile-section-header {
+  background: var(--wl-ink);
+  border-bottom-color: var(--wl-line);
+}
+.wealth .mobile-section-header .msh-title { color: var(--wl-text); }
+.wealth .mobile-section-header .msh-back { color: var(--wl-muted); }
+
+.wealth .wl-num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum", "zero";
+  unicode-bidi: isolate;
+  white-space: nowrap;
+}
+/* main.css gives every heading a dark colour, a big size and a bottom margin. */
+.wealth h1,
+.wealth h2 {
+  color: var(--wl-text);
+  margin: 0;
+  line-height: 1.3;
+  font-family: inherit;
+}
+.wealth .wl-muted { color: var(--wl-muted); }
+.wealth .wl-faint { color: var(--wl-faint); }
+.wealth .wl-up { color: var(--wl-up); }
+.wealth .wl-down { color: var(--wl-down); }
+.wealth .wl-gold { color: var(--wl-gold); }
+
+.wealth :focus-visible {
+  outline: 2px solid var(--wl-gold);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* ---------- 1. Control bar ---------- */
+.wealth .wl-bar {
+  position: sticky;
+  top: var(--msh-offset, 0px);
+  z-index: 30;
+  background: var(--wl-ink);
+  border-bottom: 1px solid var(--wl-line);
+  transition: top 200ms cubic-bezier(.4, 0, .2, 1);
+}
+@media (min-width: 1024px) {
+  .wealth .wl-bar { top: calc(64px + env(safe-area-inset-top, 0px)); }
+}
+.wealth .wl-bar-inner {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.wealth .wl-label {
+  /* Screen readers get the radiogroup's own label; on screen the groups speak for themselves. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.wealth .wl-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  border: 1px solid var(--wl-line);
+  border-radius: 7px;
+  background: var(--wl-ink);
+  padding: 2px;
+}
+.wealth .wl-seg button {
+  border-radius: 5px;
+  padding: 4px 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--wl-muted);
+  white-space: nowrap;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.wealth .wl-seg button:hover:not(:disabled) { color: var(--wl-text); }
+.wealth .wl-seg button[aria-checked="true"] {
+  background: var(--wl-raised);
+  color: var(--wl-text);
+  box-shadow: inset 0 0 0 1px var(--wl-line);
+}
+.wealth .wl-seg button:disabled { color: var(--wl-faint); cursor: not-allowed; }
+.wealth .wl-dates {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--wl-muted);
+}
+.wealth input[type="date"],
+.wealth input[type="number"],
+.wealth input[type="text"] {
+  background: var(--wl-ink);
+  color: var(--wl-text);
+  border: 1px solid var(--wl-line);
+  border-radius: 6px;
+  padding: 4px 7px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+/* ---------- layout ---------- */
+.wealth .wl-main {
+  max-width: 1500px;
+  margin: 0 auto;
+  padding: 12px 12px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.wealth .wl-main > [data-blocks] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.wealth .wl-title {
+  display: none;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+@media (min-width: 1024px) {
+  .wealth .wl-main { padding: 18px 24px 40px; gap: 16px; }
+  .wealth .wl-main > [data-blocks] { gap: 16px; }
+  .wealth .wl-title { display: block; }
+}
+.wealth .wl-empty {
+  color: var(--wl-muted);
+  font-size: 15px;
+  max-width: 52ch;
+  padding: 18px 2px 4px;
+}
+.wealth .wl-loading,
+.wealth .wl-nodata { padding: 40px 0; text-align: center; color: var(--wl-muted); }
+
+.wealth .wl-panel {
+  background: var(--wl-panel);
+  border: 1px solid var(--wl-line);
+  border-radius: 10px;
+  padding: 14px;
+  min-width: 0;
+}
+@media (min-width: 1024px) {
+  .wealth .wl-panel { padding: 16px 20px; }
+}
+.wealth .wl-panel h2,
+.wealth .wl-panel-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+.wealth .wl-panel-title { margin-bottom: 8px; }
+.wealth .wl-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.wealth .wl-push { margin-inline-start: auto; }
+.wealth .wl-lede { font-size: 13px; margin-top: 4px; max-width: 62ch; }
+
+.wealth .wl-pair {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+.wealth .wl-pair > * { min-width: 0; }
+@media (min-width: 1024px) {
+  .wealth .wl-pair { grid-template-columns: 3fr 2fr; gap: 16px; }
+}
+
+/* ---------- errors and notices ---------- */
+.wealth .wl-error {
+  border: 1px solid rgba(240, 118, 139, .45);
+  background: rgba(240, 118, 139, .1);
+  color: var(--wl-down);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+.wealth .wl-notices { display: flex; flex-direction: column; gap: 8px; }
+.wealth .wl-notices:empty { display: none; }
+.wealth .wl-notice {
+  border: 1px solid rgba(232, 176, 75, .45);
+  background: rgba(232, 176, 75, .1);
+  color: var(--wl-text);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 2. Truth strip ---------- */
+.wealth .wl-strip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 28px;
+}
+.wealth .wl-stat-label { font-size: 13px; color: var(--wl-muted); }
+.wealth .wl-stat-note { font-size: 12px; color: var(--wl-faint); }
+.wealth .wl-worth { font-size: 28px; line-height: 1.15; font-weight: 600; color: var(--wl-gold); }
+.wealth .wl-step-value { font-size: 20px; line-height: 1.2; font-weight: 500; }
+.wealth .wl-step.is-dim { opacity: .55; }
+.wealth .wl-costs { margin-inline-start: auto; display: flex; gap: 20px; }
+.wealth .wl-costs .wl-cost-value { font-size: 15px; }
+.wealth .wl-truthbar {
+  display: flex;
+  height: 6px;
+  margin-top: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--wl-ink);
+}
+.wealth .wl-truthbar > span { display: block; height: 100%; }
+.wealth .wl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--wl-muted);
+}
+.wealth .wl-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-inline-end: 6px;
+  vertical-align: 0;
+  flex-shrink: 0;
+}
+
+/* ---------- 3. Chart ---------- */
+.wealth .wl-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.wealth .wl-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+  max-width: 100%;
+  border: 1px solid var(--wl-line);
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 13px;
+  background: var(--wl-raised);
+  color: var(--wl-text);
+  text-align: start;
+}
+.wealth .wl-pill:hover { border-color: var(--wl-faint); }
+.wealth .wl-pill[aria-pressed="false"] { background: transparent; color: var(--wl-faint); }
+.wealth .wl-pill[aria-pressed="false"] .wl-pill-name { text-decoration: line-through; }
+.wealth .wl-pill[aria-pressed="false"] .wl-pill-value,
+.wealth .wl-pill[aria-pressed="false"] .wl-pill-spread { display: none; }
+.wealth .wl-pill .wl-dot { margin: 0; width: 10px; height: 10px; }
+.wealth .wl-pill-value { font-weight: 500; }
+.wealth .wl-pill-spread { font-size: 12px; }
+.wealth .wl-chart {
+  position: relative;
+  height: 300px;
+  margin-top: 8px;
+}
+@media (min-width: 1024px) {
+  .wealth .wl-chart { height: 420px; }
+}
+/* main.css caps every canvas at 220px on phones; this chart sizes itself to its box. */
+.wealth .wl-chart canvas { max-height: none !important; }
+
+/* ---------- tables ---------- */
+.wealth .wl-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0 -14px;
+  padding: 0 14px;
+}
+@media (min-width: 1024px) {
+  .wealth .wl-scroll { margin: 0 -20px; padding: 0 20px; }
+}
+.wealth .wl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.wealth .wl-board { min-width: 760px; }
+.wealth .wl-holdings { min-width: 600px; }
+.wealth .wl-table th,
+.wealth .wl-table td {
+  padding: 8px 10px;
+  text-align: end;
+  border-bottom: 1px solid rgba(38, 49, 66, .6);
+  white-space: nowrap;
+}
+.wealth .wl-table thead th {
+  color: var(--wl-muted);
+  font-weight: 500;
+  border-bottom-color: var(--wl-line);
+}
+.wealth .wl-table th:first-child,
+.wealth .wl-table td:first-child { text-align: start; padding-inline-start: 0; }
+.wealth .wl-table tbody tr:last-child > * { border-bottom: 0; }
+.wealth .wl-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: inherit;
+  font-weight: 500;
+}
+.wealth .wl-sort:hover,
+.wealth .wl-sort.is-active { color: var(--wl-text); }
+.wealth .wl-arrow { font-size: 10px; }
+.wealth .wl-board tbody tr.is-openable { cursor: pointer; }
+.wealth .wl-board tbody tr.is-openable:hover { background: rgba(27, 36, 49, .6); }
+.wealth .wl-board tbody tr.is-selected { background: var(--wl-raised); }
+.wealth .wl-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wealth .wl-name-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
+.wealth .wl-name-main { font-weight: 500; color: var(--wl-text); text-align: start; }
+.wealth button.wl-name-main:hover { text-decoration: underline; }
+.wealth .wl-kind { font-size: 12px; color: var(--wl-faint); font-weight: 400; }
+
+/* ---------- 5. Inside a portfolio ---------- */
+.wealth .wl-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.wealth .wl-tabs button {
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--wl-muted);
+}
+.wealth .wl-tabs button:hover { color: var(--wl-text); }
+.wealth .wl-tabs button[aria-selected="true"] { background: var(--wl-raised); color: var(--wl-text); font-weight: 500; }
+.wealth .wl-dive { padding-top: 12px; }
+.wealth .wl-dive-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.wealth .wl-dive-amount { font-size: 22px; font-weight: 600; }
+.wealth .wl-alloc {
+  display: flex;
+  height: 12px;
+  margin-top: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--wl-ink);
+}
+.wealth .wl-alloc > span { display: block; height: 100%; }
+.wealth .wl-fees {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.wealth .wl-delete {
+  margin-top: 16px;
+  font-size: 12px;
+  color: var(--wl-faint);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wealth .wl-delete:hover { color: var(--wl-down); }
+
+/* ---------- 6. What-if ---------- */
+.wealth .wl-sliders { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.wealth .wl-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 10rem) minmax(0, 1fr) 3.2rem;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.wealth .wl-slider-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.wealth .wl-slider-name span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wealth .wl-slider .wl-num { text-align: end; font-weight: 500; }
+.wealth input[type="range"] { width: 100%; accent-color: var(--wl-gold); }
+.wealth .wl-spark { display: block; width: 100%; height: 84px; margin-top: 14px; }
+.wealth .wl-whatif .wl-table { margin-top: 6px; }
+
+/* ---------- 7. Adding data ---------- */
+.wealth .wl-add-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.wealth .wl-btn {
+  border: 1px solid var(--wl-line);
+  background: var(--wl-raised);
+  color: var(--wl-text);
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.wealth .wl-btn:hover { border-color: var(--wl-faint); }
+.wealth .wl-btn[aria-expanded="true"] { border-color: var(--wl-gold); }
+.wealth .wl-btn:disabled { opacity: .55; cursor: progress; }
+.wealth .wl-btn-quiet { background: transparent; color: var(--wl-muted); }
+.wealth .wl-btn-gold { background: var(--wl-gold); border-color: var(--wl-gold); color: #1a1406; }
+.wealth .wl-link { color: var(--wl-muted); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.wealth .wl-link:hover { color: var(--wl-text); }
+.wealth .wl-errors {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid rgba(240, 118, 139, .45);
+  border-radius: 8px;
+  color: var(--wl-down);
+  font-size: 13px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.wealth .wl-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--wl-line);
+  border-radius: 8px;
+  background: var(--wl-raised);
+  font-size: 13px;
+}
+.wealth .wl-result.is-error { border-color: rgba(240, 118, 139, .45); color: var(--wl-down); background: transparent; }
+.wealth .wl-result ul { list-style: none; margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.wealth .wl-result li::before { content: "· "; color: var(--wl-faint); }
+.wealth .wl-result .wl-estimated { color: var(--wl-gold); }
+.wealth .wl-result details { margin-top: 6px; color: var(--wl-muted); }
+.wealth .wl-result summary { cursor: pointer; }
+.wealth .wl-result pre {
+  margin-top: 4px;
+  max-height: 10rem;
+  overflow: auto;
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wealth .wl-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--wl-line);
+}
+.wealth .wl-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--wl-muted);
+}
+.wealth .wl-form input { width: 11rem; max-width: 100%; }
+.wealth .wl-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.wealth .wl-form-error { flex-basis: 100%; color: var(--wl-down); font-size: 13px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wealth *,
+  .wealth *::before,
+  .wealth *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* On a phone the three controls wrap to ~150px: too tall to pin, so the bar scrolls away there. */
+@media (max-width: 1023.98px) {
+  .wealth .wl-bar {
+    position: static;
+  }
+}

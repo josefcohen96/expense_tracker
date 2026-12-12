@@ -3,8 +3,8 @@
 The app hosts several independent modules (finances, wedding, workouts,
 renovation) behind a single login. Not every user may see every module:
 
-- YOSEF   — everything.
-- KARINA  — everything except the renovation module.
+- YOSEF   — everything, and the only one who sees the wealth module (נטו, his investments).
+- KARINA  — everything except the renovation and wealth modules.
 - TSAHALA — the renovation module only (she never sees the family finances).
 - YONATAN — the workouts module only (his own arena, nothing of the household).
 
@@ -37,9 +37,13 @@ RENOVATION_USERS = frozenset({USER_YOSEF, USER_TSAHALA})
 # Who may change renovation data (the rest get a read-only view).
 RENOVATION_EDITORS = frozenset({USER_YOSEF, USER_TSAHALA})
 
+# Who may open the wealth module (נטו). Nobody else, unknown usernames included.
+WEALTH_USERS = frozenset({USER_YOSEF})
+
 # Path prefixes that belong to each carved-out module.
 RENOVATION_PREFIXES = ("/renovation", "/api/renovation")
 WORKOUTS_PREFIXES = ("/workouts", "/api/workouts")
+WEALTH_PREFIXES = ("/wealth", "/api/wealth")
 
 # Users restricted to a single module: username -> (its path prefixes, its home page).
 # Such a user is whitelisted to that module plus the shared plumbing below.
@@ -78,6 +82,10 @@ def is_workouts_path(path: str) -> bool:
     return path.startswith(WORKOUTS_PREFIXES)
 
 
+def is_wealth_path(path: str) -> bool:
+    return path.startswith(WEALTH_PREFIXES)
+
+
 def is_module_only_user(user: Any) -> bool:
     """True for a login that owns a single module (Tsahala, Yonatan)."""
     return normalise_username(user) in MODULE_ONLY_USERS
@@ -89,6 +97,10 @@ def can_access_renovation(user: Any) -> bool:
 
 def can_edit_renovation(user: Any) -> bool:
     return normalise_username(user) in RENOVATION_EDITORS
+
+
+def can_access_wealth(user: Any) -> bool:
+    return normalise_username(user) in WEALTH_USERS
 
 
 def can_access_path(user: Any, path: str) -> bool:
@@ -108,6 +120,10 @@ def can_access_path(user: Any, path: str) -> bool:
 
     if is_renovation_path(path):
         return username in RENOVATION_USERS
+
+    # Checked before the full-access fallthrough: an unknown username never reaches it.
+    if is_wealth_path(path):
+        return username in WEALTH_USERS
 
     return True
 

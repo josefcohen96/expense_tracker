@@ -20,6 +20,7 @@ It is deployed on **Railway** as a Docker container and is a server-rendered mon
 | Templating | Jinja2 3.1.6 (server-side rendered) |
 | Background jobs | APScheduler 3.10.4 |
 | Excel export | OpenPyXL 3.1.5 |
+| Investments engine (נטו) | pandas 3.1.2, numpy 2.5.5, yfinance 1.8.0, pypdf 7.3.1 — imported lazily, never at app start |
 | Auth cookies | itsdangerous (signed cookies) |
 | Frontend JS | Vanilla JS, no bundler, no framework |
 | Charts | Chart.js (vendor-bundled) |
@@ -41,7 +42,8 @@ expense_tracker/
 │   │   │   │   ├── finance.py       # Core tables, finance migrations, default data
 │   │   │   │   ├── wedding.py       # Wedding tables, migrations, default rooms + milestones
 │   │   │   │   ├── renovation.py    # Renovation tables, migrations, starter rooms
-│   │   │   │   └── workouts.py      # Arena tables: workouts, spanish_reviews, push_subscriptions
+│   │   │   │   ├── workouts.py      # Arena tables: workouts, spanish_reviews, push_subscriptions
+│   │   │   │   └── wealth.py        # נטו: wealth_portfolios, wealth_transactions (ledger), wealth_prices
 │   │   │   ├── auth.py              # @public decorator, route matcher builder
 │   │   │   ├── recurrence.py        # Recurring transaction materialization engine
 │   │   │   ├── seed_data.py         # Legacy seed helpers
@@ -54,6 +56,7 @@ expense_tracker/
 │   │   │   │   ├── wedding/         # Wedding API: package, one module per feature, `__init__` aggregates the routers
 │   │   │   │   ├── workouts.py      # Workouts admin CRUD (sessions + imported stations)
 │   │   │   │   ├── push.py          # קריאה לזירה: Web Push subscribe/unsubscribe/test
+│   │   │   │   ├── wealth.py        # נטו: /api/wealth (Yosef only; /shadow/* also take the WEALTH_API_TOKEN bearer)
 │   │   │   │   └── today.py         # /api/today aggregate + /api/quick-add/options
 │   │   │   ├── routes/              # HTML page routes (Jinja2 rendering)
 │   │   │   │   ├── auth.py          # /login, /logout + the login rate limit
@@ -62,6 +65,7 @@ expense_tracker/
 │   │   │   │   ├── wedding.py       # /wedding/* pages + public /invite RSVP pages
 │   │   │   │   ├── partials.py      # HTMX-style partial HTML fragments
 │   │   │   │   ├── workouts.py      # Workouts page + admin page
+│   │   │   │   ├── wealth.py        # /wealth (נטו) page shell
 │   │   │   │   └── debug_logs.py    # Debug log viewer
 │   │   │   ├── schemas/             # Pydantic models
 │   │   │   │   ├── transactions.py
@@ -84,6 +88,18 @@ expense_tracker/
 │   │   │       │   ├── progress.py       # Derived from saved rows: XP, levels, ranks, streaks, paths, plan, boss
 │   │   │       │   ├── legacy.py         # Old browser-only "כבשתי!" flags import
 │   │   │       │   └── admin.py          # Back-office grouping of rows into sessions
+│   │   │       ├── wealth/               # נטו engine (pandas): import only inside handlers / jobs, no re-exports
+│   │   │       │   ├── config.py         # Enums, cost / tax / provident-fee models, tickers (no pandas)
+│   │   │       │   ├── ledger.py         # Txn row shape, cash semantics, load/insert the ledger
+│   │   │       │   ├── market.py         # wealth_prices cache, yfinance refresh (lazy), refresh_all
+│   │   │       │   ├── tax.py            # FIFO lots, real (index-adjusted) gain, unrealized liability
+│   │   │       │   ├── valuation.py      # Daily replay of a ledger in ILS/USD under each truth mode
+│   │   │       │   ├── performance.py    # TWR, XIRR (bisection), CAGR, Sharpe, drawdown, alpha
+│   │   │       │   ├── broker.py         # PaperAccount: intents → ledger rows with every cost applied
+│   │   │       │   ├── analytics.py      # Read side: timeseries, leaderboard, holdings
+│   │   │       │   ├── shadow.py         # ShadowBroker: paper-trading SDK for strategy code (conn required)
+│   │   │       │   ├── importers.py      # IBI export + provident statements → ledger rows
+│   │   │       │   └── statement.py      # IBI monthly PDF (pypdf): parse, open or reconcile to its total
 │   │   │       ├── logging_service.py    # configure_logging(), print redirect
 │   │   │       └── production_logging.py # Railway-specific logging
 │   │   ├── backups/                 # ZIP and Excel backup files
@@ -96,14 +112,14 @@ expense_tracker/
 │       │   ├── layout/              # Shared layout fragments (_icons.html = favicon / home-screen icon links)
 │       │   └── partials/            # Reusable partial HTML
 │       └── static/
-│           ├── css/main.css
+│           ├── css/main.css         # (+ workout.css, renovation.css, wealth.css: one page each, scoped)
 │           ├── icons/               # App icon: icon.svg (source) + PNGs rendered from it
 │           ├── manifest.json        # Web app manifest (name, icons, colors)
 │           └── js/
 │               ├── charts/          # donut.js, monthly.js, helpers.js
 │               ├── components/      # form-manager.js
 │               ├── core/            # animations.js
-│               ├── pages/           # one file per page: <module>-<page>.js
+│               ├── pages/           # one file per page: <module>-<page>.js (נטו: wealth-terminal.js)
 │               ├── vendor/          # Chart.js and other third-party libs
 │               ├── sw.js            # Service worker (PWA)
 │               └── workout.js
@@ -164,6 +180,47 @@ Calisthenics tracker built as a game ("הזירה"): `pages/workout.html` + `sta
   Everything derived (XP, levels, streaks, conquered stations) follows from these rows, so an edit
   here moves the game state with it. Reachable from the history view and from `/more`.
 
+### 4. Wealth Module (נטו) — Yosef only
+Yosef's investments — the IBI self-directed account, the Harel provident fund and paper-traded strategy
+models — valued after fees, tax and the dollar, next to the S&P 500. Page `/wealth`: `pages/wealth.html` +
+`static/js/pages/wealth-terminal.js` (vanilla JS + the vendored Chart.js) + `static/css/wealth.css` (its own
+dark ink look, every rule under `.wealth`; the template links it, like `workout.css`). Boot data in
+`<script type="application/json" id="wealth-data">` = `{"has_portfolios", "has_fx"}`; everything else comes
+from `/api/wealth`. Linked from `/more` and the desktop navbar/footer, for Yosef only.
+- The page: control bar (currency / truth mode / range, kept in `localStorage` `wealth_view_v1`) → truth strip
+  (ברוטו ← אחרי עמלות ← אחרי עמלות ומס) → Chart.js growth chart with toggle pills → sortable risk-and-cost table
+  → "בתוך התיק" (holdings, costs, delete with a 6 s `AppToast` undo) beside the what-if blend (computed in the
+  browser from `daily_return`) → adding data (IBI monthly PDF, IBI CSV/Excel, provident form/file, paper model, price refresh; after
+  any write the page asks `/market/refresh` itself, best effort).
+- IBI's monthly PDF statement (`POST /api/wealth/import/ibi-statement`, `services/wealth/statement.py`): the
+  statement is the truth. The first one opens the portfolio (a deposit of the total, a BUY per security at the
+  statement price with the statement's cost in `basis_ils`); a later one adds the month's dividends (with both tax
+  lines) and the account fee, then closes the books on the statement's total — a position change becomes a BUY/SELL
+  at the statement price, a cash gap a DEPOSIT/WITHDRAWAL — and returns those rows as `estimated`. pypdf gives
+  Hebrew in visual order, so keywords are matched both ways. Every statement upserts its prices and USD rate into
+  `wealth_prices`. A statement not newer than the portfolio's last row is refused (422). No real statement is ever
+  committed; tests use invented numbers.
+- Costs: `CostModel.fx_spread_pct` = 0.7% (IBI's conversion fee under $15,000). `market.refresh` survives a ticker
+  Yahoo does not know (0 rows for it) and only fails when nothing at all could be fetched.
+- First run: an IBI import fetches `USDILS=X` back to the file's earliest date (`importers.ensure_fx_cover`;
+  502 when that fails and the file has no fx column). With no USD/ILS cached at all, an all-shekel portfolio
+  (a provident fund) is valued on a flat 1.0 rate, holdings report `fx: null`, and the dollar view answers 400
+  (the page disables "$ דולר" until a refresh brings a rate).
+- One event-sourced ledger (`wealth_transactions`) for every portfolio kind (`REAL` / `PROVIDENT` / `SHADOW`).
+  Values, returns (TWR), XIRR, FIFO lots, tax liability and fees are replayed from it on every request —
+  nothing derived is stored. Three truth modes: `GROSS`, `NET_FEES`, `NET_TAX`; currency `ILS` / `USD`.
+- The engine is `services/wealth/` (ported from the standalone wealth-terminal project). It imports
+  pandas/numpy, so `api/wealth.py`, `routes/wealth.py` and `cron_service` import it **inside** handlers/jobs;
+  `import app.backend.app.main` must never load pandas (a test checks it in a subprocess).
+- No CPI table: the engine gets `cpi=None`, so ILS-quoted assets are taxed on the nominal gain
+  (USD assets are indexed to USD/ILS). XIRR uses a plain bisection (no scipy).
+- Prices: `wealth_prices` caches Yahoo closes (via yfinance, lazily imported), `USDILS=X` and the provident
+  fund's implied NAV. Refreshed by `POST /api/wealth/market/refresh` and nightly at 23:30 Asia/Jerusalem.
+- Paper models: `ShadowBroker(portfolio_id, conn=conn)` pays exactly the commission, FX spread, slippage
+  and tax a real order would. Strategy scripts reach the same thing over `/api/wealth/shadow/*` with
+  `Authorization: Bearer <WEALTH_API_TOKEN>`.
+- No demo data in the app; `tests/wealth_seed.py` builds a synthetic market for the tests only.
+
 ---
 
 ## Database Schema
@@ -193,7 +250,12 @@ All tables in a single SQLite file at `app/backend/data/budget.db`. Connection u
 - `workouts` — `id, user_id (FK), date, workout_type, total_duration, exercise_name, total_sets, total_reps, skill_key, stage_index, max_reps`. One row per exercise per session. `skill_key`/`stage_index` = the quest station trained (older rows are matched by their `"hebrew (English)"` name); `max_reps` = best single set, for personal records.
 - `push_subscriptions` — `id, user_id (FK, cascade), endpoint (UNIQUE), p256dh, auth, created_at`. One Web Push subscription per device; subscribing an existing endpoint re-points it to the current user. Push texts are never stored; `system_settings` key `push_sent:<morning|evening>:<YYYY-MM-DD>` marks a daily run as done.
 
-**Migrations** are inline in each module's `ensure_schema(conn)` under `app/backend/app/db/` (called in order by `initialise_database()`: finance → wedding → renovation → workouts), using `PRAGMA table_info()` to detect and add missing columns. No migration framework is used.
+**Wealth tables (נטו):**
+- `wealth_portfolios` — `id TEXT PK, name, portfolio_type ('REAL'|'PROVIDENT'|'SHADOW'), description`.
+- `wealth_transactions` — the ledger: `id, timestamp, portfolio_id (FK), portfolio_type, asset_ticker, action (BUY/SELL/DEPOSIT/WITHDRAWAL/FEE/DIVIDEND), quantity, price_native, currency (USD/ILS), fx_rate_usd_ils, commission_ils, tax_withheld_ils, basis_ils`; `basis_ils` (nullable, inline migration) is the tax cost of a BUY when it is not what was paid — only opening positions from an IBI statement carry it, and only tax lots read it; index on `(portfolio_id, timestamp)`. Quantities and prices are non-negative — the action carries the sign. FEE rows name their friction in `asset_ticker` (`FX_SPREAD`, `SLIPPAGE`, `MGMT_FEE`, `DEPOSIT_FEE`).
+- `wealth_prices` — `ticker, date, close`, PK `(ticker, date)`: Yahoo cache, `USDILS=X`, implied fund NAVs.
+
+**Migrations** are inline in each module's `ensure_schema(conn)` under `app/backend/app/db/` (called in order by `initialise_database()`: finance → wedding → renovation → workouts → wealth), using `PRAGMA table_info()` to detect and add missing columns. No migration framework is used.
 
 ---
 
@@ -202,7 +264,8 @@ All tables in a single SQLite file at `app/backend/data/budget.db`. Connection u
 **No user table with hashed passwords.** Credentials come entirely from environment variables: `USER_PASSWORD_<USERNAME>` for each name in `ALL_USERNAMES` (`services/access.py`). Username match is case-insensitive.
 
 **Per-user module access** lives in `services/access.py` and is enforced by `AuthMiddleware` (`can_access_path`) — a blocked GET is redirected to `home_path_for(user)`, a blocked API call gets 403:
-- `YOSEF` — everything. `KARINA` — everything except renovation.
+- `YOSEF` — everything. `KARINA` — everything except renovation and wealth.
+- Wealth (`/wealth`, `/api/wealth`) is `WEALTH_USERS = {YOSEF}` only — checked before the "unknown username = full access" fallthrough, so nobody else reaches it. A blocked `/api/wealth` call gets 403 even for a GET. The three `/api/wealth/shadow/*` POST routes are `@public` and check for themselves: a valid `WEALTH_API_TOKEN` bearer, or a Yosef session/cookie (`auth_middleware.request_user`).
 - `TSAHALA` — renovation only; `YONATAN` — workouts only (`MODULE_ONLY_USERS`: prefixes + landing page). Yonatan has his own `users` row (seeded in `db/finance.py`) for `workouts.user_id`, but `people.household()` stays Yosef/Karina so he never appears as a finances payer or wedding task owner. In the workouts back office (`/workouts/admin`, `/api/workouts`) he only sees and edits his own sessions (`people.workout_people`); the household manages everyone who trains.
 - `layout/base.html` hides the tab bar and the other modules' links for single-module logins.
 
@@ -262,6 +325,8 @@ Lives in `recurrence.py`. Uses a **catch-up / materialization** model — not re
 | `push_api` | `/api/workouts/push` | `GET /key`, `POST`/`DELETE /subscribe`, `POST /test` (arena Web Push) |
 | `debug_logs_router` | (no prefix) | Debug log viewer |
 | `today_api` | `/api` | `GET /today` (היום aggregate), `GET /quick-add/options` |
+| `wealth_router` | (no prefix) | `GET /wealth` (נטו page shell) |
+| `wealth_api` | `/api/wealth` | `GET /portfolios`, `/timeseries`, `/leaderboard` (`mode`, `currency`, `start`, `end`), `/portfolios/{id}/holdings`, `/portfolios/{id}/transactions`; `DELETE /portfolios/{id}`; `POST /market/refresh`, `/import/ibi`, `/import/ibi-statement` (monthly PDF), `/import/provident`, `/provident/entry`, `/shadow/portfolios`, `/shadow/orders`, `/shadow/target-weights` (the last three also by bearer token) |
 
 ---
 
@@ -278,7 +343,7 @@ Below `lg` the app uses a bottom tab bar (היום · חתונה · + · כספ�
 ## Services
 
 - **`AuthMiddleware`** — per-request auth guard. Reads session, falls back to signed cookie. Lives in `services/auth_middleware.py`.
-- **`CronService`** — APScheduler `BackgroundScheduler`. Two jobs: immediate startup run + daily 03:15. Calls `apply_recurring()`. When the VAPID keys are set it also runs the arena pushes at 08:40 and 21:00 (Asia/Jerusalem).
+- **`CronService`** — APScheduler `BackgroundScheduler`. Two jobs: immediate startup run + daily 03:15. Calls `apply_recurring()`. When the VAPID keys are set it also runs the arena pushes at 08:40 and 21:00 (Asia/Jerusalem). At 23:30 (Asia/Jerusalem, after the US close) it refreshes the נטו price cache — only when `wealth_transactions` has rows; failures are logged, never raised.
 - **`push_service`** — קריאה לזירה: Web Push via `pywebpush` (imported lazily). Morning push = today's mission (or the rest day `plan_today` recommends); evening push only on a day without a workout (streak at risk, or a way back in). A 404/410 from the push service deletes the subscription. Card: `#profile` on `/workouts` (`static/js/components/arena-push.js`); keys from `tools/generate_vapid_keys.py`.
 - **`backup_service`** — creates ZIP archives of the SQLite DB; restore copies file back; monthly Excel export via openpyxl.
 - **`cache_service`** — simple in-memory cache for statistics API responses.
@@ -299,6 +364,7 @@ Below `lg` the app uses a bottom tab bar (היום · חתונה · + · כספ�
 | `VAPID_PRIVATE_KEY` | For push | Base64url raw private key. Generate both with `python tools/generate_vapid_keys.py`. |
 | `VAPID_SUBJECT` | No | `mailto:` contact sent to the push services (default `mailto:admin@example.com`). |
 | `IMPORT_TOKEN` | No | Bearer token for `POST /api/transactions/import/auto` (the Gmail Apps Script in `tools/gmail_max_import.gs`). Unset = endpoint off. |
+| `WEALTH_API_TOKEN` | No | Bearer token for the נטו paper-order routes (`POST /api/wealth/shadow/*`), so a strategy script can trade without a browser session. Unset = token path off (Yosef's session only). |
 | `BUDGET_DB_PATH` | No | Override DB file location (used in tests) |
 | `FORCE_DB_RESET=1` | No | Drop and recreate all tables at startup |
 | `AUTH_ENABLED=0` | No | Disable auth (pytest only — requires `PYTEST_CURRENT_TEST`) |

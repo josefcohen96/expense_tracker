@@ -115,7 +115,9 @@ def metrics(valuation: Valuation, benchmark: pd.Series, mode: str, currency: str
     flows = series["flow"].copy()
     if rebased:  # the opening value is the money put to work at the start of the window
         flows.iloc[0] = series["value"].iloc[0]
-    liability_change = d["tax_liability_ils"].iloc[-1] - (d["tax_liability_ils"].iloc[0] if rebased else 0.0)
+    arrived = d["liability_in_ils"].iloc[1:] if rebased else d["liability_in_ils"]  # owed before it got here
+    liability_change = (d["tax_liability_ils"].iloc[-1] - (d["tax_liability_ils"].iloc[0] if rebased else 0.0)
+                        - arrived.sum())
     return {
         "net_return": perf.total_return(returns),
         "cagr": perf.cagr(returns),

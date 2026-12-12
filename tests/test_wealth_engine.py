@@ -763,3 +763,27 @@ def test_provident_statement_file_with_hebrew_headers():
     first, second = importers.parse_statements(frame)
     assert (first.balance, first.deposit) == (10_000, 0)
     assert (second.date[:10], second.deposit, second.management_fee) == ("2026-02-28", 500, None)
+
+
+def test_refresh_fills_the_holes_between_lonely_cached_days(conn, monkeypatch):
+    """A statement import caches one price per statement day; the months between are missing too."""
+    calls = []
+
+    def download(ticker, start, end, **_):
+        calls.append((ticker, start, end))
+        index = pd.bdate_range(start, pd.Timestamp(end) - pd.Timedelta(days=1))
+        return pd.DataFrame({"Close": [10.0] * len(index)}, index=index)
+
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(download=download))
+    lonely = pd.to_datetime(["2024-01-31", "2024-02-29"])
+    market_cache.store_prices(conn, "VOO", pd.Series([7.0, 8.0], index=lonely))
+    market_cache.store_prices(conn, "VOO", pd.Series(9.0, index=pd.bdate_range("2024-03-04", "2024-03-15")))
+    market_cache.refresh(conn, ["VOO"], date(2024, 1, 31), date(2024, 3, 15))
+    assert [c[1:] for c in calls if c[0] == "VOO"] == [("2024-02-01", "2024-02-29")]
+    frame = market_cache.load_prices(conn, ["VOO"])["VOO"]
+    assert frame[pd.Timestamp("2024-01-31")] == 7.0 and frame[pd.Timestamp("2024-02-29")] == 8.0  # kept
+    assert frame[pd.Timestamp("2024-02-15")] == 10.0
+
+    calls.clear()
+    market_cache.refresh(conn, ["VOO"], date(2024, 1, 31), date(2024, 3, 15))
+    assert not [c for c in calls if c[0] == "VOO"]  # a long weekend is not a hole

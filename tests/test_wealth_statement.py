@@ -428,3 +428,18 @@ def test_a_table_that_does_not_make_up_the_total_is_refused():
     lines = [line.replace("7,947.40", "9,947.40") if "7,947.40" in line else line for line in first_statement()]
     with pytest.raises(statement.StatementError):
         statement.parse_statement(lines)
+
+
+def test_the_tax_owed_at_opening_is_not_a_loss_of_the_first_day(conn):
+    """A statement opens positions on their old cost: after-tax growth still starts from 0."""
+    from app.backend.app.services.wealth.analytics import metrics
+
+    statement.import_statement(conn, statement.parse_statement(first_statement()))
+    v = portfolio_valuation(conn, "ibi-spark")
+    owed = 0.25 * (190 + 481.25 + 100 - 310)
+    assert v.daily["liability_in_ils"].iloc[0] == pytest.approx(owed)
+    for mode in ("GROSS", "NET_FEES", "NET_TAX"):
+        assert v.returns(mode).iloc[0] == pytest.approx(0.0, abs=1e-9)
+    assert v.series("NET_TAX")["value"].iloc[0] == pytest.approx(7947.40 - owed, abs=0.05)
+    found = metrics(v, pd.Series(0.0, index=v.daily.index), "NET_TAX", "ILS")
+    assert found["tax_drag_ils"] == pytest.approx(0.0, abs=0.01)

@@ -60,10 +60,34 @@ def cached_range(conn: sqlite3.Connection, ticker: str) -> tuple[date, date] | N
     return date.fromisoformat(row[0]), date.fromisoformat(row[1])
 
 
+MAX_QUIET_DAYS = 5  # markets never close for longer: a wider hole in the cache is missing data
+
+
+def missing_spans(conn: sqlite3.Connection, ticker: str, start: date, end: date) -> list[tuple[date, date]]:
+    """The parts of [start, end] the cache does not cover: before, after, and holes in between.
+
+    A statement import writes one price per statement day, so the cache can hold a few
+    lonely days with months of nothing between them; those months are missing too.
+    """
+    rows = conn.execute(
+        "SELECT date FROM wealth_prices WHERE ticker = ? AND date BETWEEN ? AND ? ORDER BY date",
+        (ticker, start.isoformat(), end.isoformat()),
+    ).fetchall()
+    days = [date.fromisoformat(r[0]) for r in rows]
+    if not days:
+        return [(start, end)]
+    one = timedelta(days=1)
+    spans = [(start, days[0] - one)] if start < days[0] else []
+    spans += [(a + one, b - one) for a, b in zip(days, days[1:], strict=False) if (b - a).days > MAX_QUIET_DAYS]
+    if end > days[-1]:
+        spans.append((days[-1] + one, end))
+    return spans
+
+
 def refresh(conn: sqlite3.Connection, tickers: Iterable[str], start: date, end: date | None = None) -> dict[str, int]:
     """Download whatever the cache is missing for `tickers` (+ USDILS=X) from Yahoo Finance.
 
-    Only the gap before the first cached day and after the last one is fetched.
+    Only what `missing_spans` reports is fetched.
     Returns the number of rows written per ticker.
     """
     import yfinance as yf  # lazy: network-only dependency
@@ -73,14 +97,7 @@ def refresh(conn: sqlite3.Connection, tickers: Iterable[str], start: date, end: 
     failures: list[Exception] = []
     attempted = 0
     for ticker in dict.fromkeys([*tickers, FX_TICKER]):
-        have = cached_range(conn, ticker)
-        spans = [(start, end)]
-        if have is not None:
-            spans = []
-            if start < have[0]:
-                spans.append((start, have[0] - timedelta(days=1)))
-            if end > have[1]:
-                spans.append((have[1] + timedelta(days=1), end))
+        spans = missing_spans(conn, ticker, start, end)
         count = 0
         if spans:
             attempted += 1

@@ -27,7 +27,9 @@ class Valuation:
     """Daily state of one portfolio (or a sum of portfolios), all money in ILS.
 
     daily columns: value_ils, cash_ils, holdings_ils, flow_ils, fees_ils,
-    tax_paid_ils (the last three are per-day amounts), tax_liability_ils, fx.
+    tax_paid_ils (the last three are per-day amounts), tax_liability_ils,
+    liability_in_ils (per day: the tax liability that arrived with positions
+    opened from a statement, on their old cost), fx.
     """
 
     daily: pd.DataFrame
@@ -39,7 +41,9 @@ class Valuation:
 
         GROSS     - as if no fee and no tax had ever been paid
         NET_FEES  - after every fee; taxes actually paid are ignored
-        NET_TAX   - after fees, taxes paid and the unrealized tax liability
+        NET_TAX   - after fees, taxes paid and the unrealized tax liability; the liability
+                    positions arrive with nets the flow that brought them, so it is
+                    not a loss of the day they were opened
         `display` is the value to plot: `value` plus the cumulative add-back.
         """
         if mode not in TRUTH_MODES:
@@ -52,6 +56,8 @@ class Valuation:
             addback = d["tax_paid_ils"]
         else:
             value = value - d["tax_liability_ils"]
+            if "liability_in_ils" in d.columns:
+                flow = flow - d["liability_in_ils"]
             addback = pd.Series(0.0, index=d.index)
         out = pd.DataFrame({"value": value, "flow": flow, "addback": addback})
         out["display"] = out["value"] + out["addback"].cumsum()
@@ -113,6 +119,10 @@ def build_valuation(ledger: pd.DataFrame, prices: pd.DataFrame, fx: pd.Series, *
     holdings = (positions * px.fillna(0.0) * conv) if tickers else pd.DataFrame(index=index)
 
     cash = daily_sum("cash_delta_ils").cumsum()
+    liability = unrealized_liability(ledger, px, fx_daily, index, tax, cpi)
+    # Positions opened from a statement carry their old cost, so they come with tax already owed
+    arrivals = ledger.loc[(ledger["action"] == "BUY") & ledger["basis_ils"].notna(), "vday"].unique()
+    liability_in = liability.diff().fillna(liability).where(index.isin(arrivals), 0.0)
     daily = pd.DataFrame({
         "value_ils": cash + holdings.sum(axis=1),
         "cash_ils": cash,
@@ -120,7 +130,8 @@ def build_valuation(ledger: pd.DataFrame, prices: pd.DataFrame, fx: pd.Series, *
         "flow_ils": daily_sum("flow_ils"),
         "fees_ils": daily_sum("fee_ils"),
         "tax_paid_ils": daily_sum("tax_ils"),
-        "tax_liability_ils": unrealized_liability(ledger, px, fx_daily, index, tax, cpi),
+        "tax_liability_ils": liability,
+        "liability_in_ils": liability_in,
         "fx": fx_daily,
     })
     return Valuation(daily, positions, holdings)

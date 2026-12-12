@@ -16,12 +16,25 @@ must match its value against the statement's total, and a movement must be dated
 inside the statement's period. The rest is dropped silently — but the lines kept
 must add up to 100% of the portfolio, or the statement is refused.
 
-The first statement of a portfolio opens it (a deposit of the total, one BUY per
-security at the statement price with the statement's own cost as `basis_ils`).
-A later one adds the month's dividends and fees, then closes whatever the ledger
-cannot explain — a position change becomes a trade at the statement price, a cash
-gap a deposit or withdrawal — so the portfolio is worth the statement's total on
-the statement date. Those closing rows come back as `estimated`.
+A statement settles on its own date, wherever that falls in the ledger. A *closing
+row* is a BUY / SELL / DEPOSIT / WITHDRAWAL stamped at exactly noon — what a
+statement writes to open or close the books; DIVIDEND / FEE rows are facts and
+are never deleted. Closing rows already on the statement's day are replaced (a
+re-upload repairs the day), then the statement is placed:
+
+- `opening` (empty ledger) and `start` (rows only after it): it opens the
+  portfolio — a deposit of the total, one BUY per security at the statement price
+  with the statement's own cost as `basis_ils`; its movement lines are ignored.
+- `between` (rows before and after) and `latest` (rows only before): it adds the
+  month's dividends and fees, then closes whatever the ledger cannot explain — a
+  position change becomes a trade at the statement price, a cash gap a deposit or
+  withdrawal — so the portfolio is worth the statement's total on its date. Those
+  closing rows come back as `estimated`.
+
+With rows after it (`start`, `between`), the next statement day N (the first later
+day with closing rows) is *re-closed*: its closing rows are rewritten so positions
+and cash after N are exactly what they were, and nothing after N moves. Rows after
+it with no later statement day (only CSV trades) cannot be re-closed: refused.
 """
 from __future__ import annotations
 
@@ -61,13 +74,12 @@ class StatementError(ValueError):
     """Not an IBI monthly statement (or not one this parser can read)."""
 
 
-class AlreadyImported(ValueError):
-    """The statement is not newer than the portfolio's last row."""
+class NoLaterStatement(ValueError):
+    """Rows exist after the statement date, but no later statement day to re-close against."""
 
-    def __init__(self, when: pd.Timestamp, last: pd.Timestamp) -> None:
-        super().__init__(f"statement of {when.date()} is not newer than the portfolio (last row {last.date()})")
+    def __init__(self, when: pd.Timestamp) -> None:
+        super().__init__(f"after {when.date()} the portfolio has only file trades, no statement day")
         self.date = when
-        self.last = last
 
 
 @dataclass(frozen=True)
@@ -312,6 +324,10 @@ def parse_statement(lines: list[str]) -> Statement:
 
 # -- importing ----------------------------------------------------------------------
 
+CLOSING_ACTIONS = ("BUY", "SELL", "DEPOSIT", "WITHDRAWAL")
+QUANTITY_TOLERANCE = 1e-6
+
+
 def _at_noon(day: pd.Timestamp) -> pd.Timestamp:
     return day.normalize() + pd.Timedelta(hours=STATEMENT_HOUR)
 
@@ -320,15 +336,120 @@ def _iso(ts: pd.Timestamp) -> str:
     return ts.isoformat()
 
 
+def _is_closing(rows: pd.DataFrame) -> pd.Series:
+    """BUY / SELL / DEPOSIT / WITHDRAWAL stamped at exactly noon: what a statement writes."""
+    at_noon = rows["timestamp"] == rows["timestamp"].dt.normalize() + pd.Timedelta(hours=STATEMENT_HOUR)
+    return rows["action"].isin(CLOSING_ACTIONS) & at_noon
+
+
+def _state(rows: pd.DataFrame, extra: list[Txn] = ()) -> tuple[dict[str, float], float]:
+    """Quantity per ticker (non-zero only) and ILS cash after `rows` plus `extra`."""
+    qty = {t: float(q) for t, q in rows.groupby("asset_ticker")["position_delta"].sum().items()}
+    cash = float(rows["cash_delta_ils"].sum())
+    for t in extra:
+        if t.action in ("BUY", "SELL"):
+            qty[t.asset_ticker] = qty.get(t.asset_ticker, 0.0) + (t.quantity if t.action == "BUY" else -t.quantity)
+        cash += t.cash_delta_ils
+    return {t: q for t, q in qty.items() if abs(q) > 1e-9}, cash
+
+
+def _last_trade(rows: pd.DataFrame, extra: list[Txn], ticker: str) -> tuple[float, str] | None:
+    """Price and currency of the ticker's last BUY/SELL among `rows` and then `extra`."""
+    for t in reversed(extra):
+        if t.asset_ticker == ticker and t.action in ("BUY", "SELL"):
+            return t.price_native, t.currency
+    trades = rows[(rows["asset_ticker"] == ticker) & (rows["position_delta"] != 0)]
+    if len(trades):
+        return float(trades["price_native"].iloc[-1]), str(trades["currency"].iloc[-1])
+    return None
+
+
+def _price_at(conn: sqlite3.Connection, rows: pd.DataFrame, extra: list[Txn], ticker: str,
+              at: pd.Timestamp) -> tuple[float, str]:
+    """A ticker's price on a day: the cached close of that day (or the last before it), else its last trade."""
+    trade = _last_trade(rows, extra, ticker)
+    currency = trade[1] if trade else "USD"
+    closes = load_prices(conn, [ticker], end=at.normalize())[ticker].dropna()
+    if len(closes):
+        return float(closes.iloc[-1]), currency
+    if trade is None:
+        raise RuntimeError(f"no price for {ticker} on {at.date()}")
+    return trade
+
+
+def _reclose(conn: sqlite3.Connection, portfolio_id: str, anchor: pd.Timestamp, removed: pd.DataFrame,
+             kept: pd.DataFrame, new_rows: list[Txn], target_qty: dict[str, float],
+             target_cash: float) -> list[Txn]:
+    """New closing rows at `anchor` that bring `kept` + `new_rows` to the recorded target.
+
+    `removed` = the closing rows the anchor had: their price, currency and fx are reused,
+    and a BUY whose removed row carried a statement cost gets that cost pro rata.
+    """
+    held, cash = _state(kept, new_rows)
+    fx = float(removed["fx_rate_usd_ils"].iloc[0])
+    trades = removed[removed["position_delta"] != 0]
+    out: list[Txn] = []
+    for ticker in sorted(set(held) | set(target_qty)):
+        delta = target_qty.get(ticker, 0.0) - held.get(ticker, 0.0)
+        if abs(delta) < 1e-9:
+            continue
+        own = trades[trades["asset_ticker"] == ticker]
+        if len(own):
+            price, currency = float(own["price_native"].iloc[-1]), str(own["currency"].iloc[-1])
+            row_fx = float(own["fx_rate_usd_ils"].iloc[-1])
+        else:
+            price, currency = _price_at(conn, kept, new_rows, ticker, anchor)
+            row_fx = fx
+        basis = None
+        if delta > 0:
+            based = own[(own["action"] == "BUY") & own["basis_ils"].notna()]
+            bought = float(based["quantity"].sum())
+            if bought > 0:
+                basis = round(float(based["basis_ils"].sum()) * delta / bought, 2)
+        action = "BUY" if delta > 0 else "SELL"
+        out.append(Txn(_iso(anchor), portfolio_id, "REAL", ticker, action, abs(delta), price, currency, row_fx,
+                       basis_ils=basis))
+    cash += sum(t.cash_delta_ils for t in out)
+    gap = round(target_cash - cash, 2)
+    if abs(gap) >= 0.01:
+        out.append(cash_txn(_iso(anchor), portfolio_id, "REAL", "DEPOSIT" if gap > 0 else "WITHDRAWAL",
+                            abs(gap), "ILS", fx))
+    return out
+
+
+def _verify(conn: sqlite3.Connection, portfolio_id: str, st: Statement, when: pd.Timestamp, fx: float,
+            anchor: pd.Timestamp | None, target_qty: dict[str, float], target_cash: float) -> None:
+    """Both invariants, read back from the written ledger: raises RuntimeError when either fails."""
+    ledger = load_ledger(conn, portfolio_id)
+    prices = {h.ticker: h.price * (fx if h.currency == "USD" else 1.0) for h in st.holdings}
+    wanted = {h.ticker: h.quantity for h in st.holdings}
+    positions, cash = _state(ledger[ledger["timestamp"] <= when])
+    stray = sorted(t for t in positions if t not in prices)
+    off = sorted(t for t, q in wanted.items() if abs(positions.get(t, 0.0) - q) > QUANTITY_TOLERANCE)
+    worth = cash + sum(q * prices[t] for t, q in positions.items() if t in prices)
+    if stray or off or abs(worth - st.total_ils) > INVARIANT_TOLERANCE:
+        raise RuntimeError(f"statement does not reconcile: {worth:.2f} vs {st.total_ils:.2f} {stray + off}")
+    if anchor is None:
+        return
+    positions, cash = _state(ledger[ledger["timestamp"] <= anchor])
+    off = sorted(t for t in set(positions) | set(target_qty)
+                 if abs(positions.get(t, 0.0) - target_qty.get(t, 0.0)) > QUANTITY_TOLERANCE)
+    if off or abs(cash - target_cash) > INVARIANT_TOLERANCE:
+        raise RuntimeError(f"the statement of {anchor.date()} no longer closes: cash {cash:.2f} vs "
+                           f"{target_cash:.2f} {off}")
+
+
 def import_statement(conn: sqlite3.Connection, st: Statement, portfolio_id: str = "ibi-spark",
                      name: str = "תיק IBI") -> dict:
-    """Bring the portfolio up to the statement date. All-or-nothing; raises AlreadyImported on an old statement."""
+    """Settle the statement on its date (see the module docstring). All-or-nothing.
+
+    Raises NoLaterStatement when rows follow the date but no later statement day does,
+    RuntimeError when the books do not close (nothing is written either way).
+    """
     ledger = load_ledger(conn, portfolio_id)
     if len(ledger) and ledger["portfolio_type"].iloc[0] != "REAL":
         raise ValueError(f"{portfolio_id!r} is not a self-directed portfolio")
     when = _at_noon(st.date)
-    if len(ledger) and when <= ledger["timestamp"].max():
-        raise AlreadyImported(st.date, ledger["timestamp"].max())
     fx = st.fx
     if fx is None:
         cached = load_fx(conn, end=st.date)
@@ -343,37 +464,50 @@ def import_statement(conn: sqlite3.Connection, st: Statement, portfolio_id: str 
     statement_price = {h.ticker: (h.price, h.currency) for h in st.holdings}
     holdings_value = sum(h.quantity * h.price * conv(h.currency) for h in st.holdings)
 
+    # Where the statement falls, once its own day's closing rows are set aside.
+    replaced = ledger[_is_closing(ledger) & (ledger["timestamp"] == when)]
+    rest = ledger.drop(replaced.index)
+    before = rest[rest["timestamp"] <= when]
+    after = rest[rest["timestamp"] > when]
+    anchor = None
+    if len(after):
+        later = after[_is_closing(after)]
+        if later.empty:
+            raise NoLaterStatement(st.date)
+        anchor = later["timestamp"].min()
+    placement = ("opening" if rest.empty else "start" if before.empty
+                 else "latest" if after.empty else "between")
+
     rows: list[Txn] = []
     estimated: list[dict] = []
     dividends = fees = 0
-    opening = ledger.empty
-    if opening:
+    if placement in ("opening", "start"):
         rows.append(cash_txn(_iso(when), portfolio_id, "REAL", "DEPOSIT", st.total_ils, "ILS", fx))
         for h in st.holdings:
             rows.append(Txn(_iso(when), portfolio_id, "REAL", h.ticker, "BUY", h.quantity, h.price, h.currency,
                             fx, 0.0, 0.0, basis_ils=h.cost_ils))
-        cash = st.total_ils - holdings_value
-        positions = dict(statement_qty)
     else:
-        last = ledger["timestamp"].max()
+        # A movement belongs after the previous statement day: adding one before it would move that day.
+        first = before["timestamp"].min()
+        closed = before[_is_closing(before)]
+        if len(closed):
+            first = max(first, closed["timestamp"].max())
+        known = set(zip(rest["timestamp"], rest["asset_ticker"], rest["action"], strict=True))
         for d in sorted(st.dividends, key=lambda d: (d.date, d.ticker)):
             at = _at_noon(d.date)
-            if at <= last or at > when:
+            if not first < at <= when or (at, d.ticker, "DIVIDEND") in known:
                 continue
             rows.append(Txn(_iso(at), portfolio_id, "REAL", d.ticker, "DIVIDEND", 1.0, d.gross_usd, "USD", d.fx,
                             0.0, round(d.tax_usd * d.fx, 2)))
             dividends += 1
         for f in sorted(st.fees, key=lambda f: f.date):
             at = _at_noon(f.date)
-            if at <= last or at > when or f.amount_ils <= 0:
+            if not first < at <= when or f.amount_ils <= 0 or (at, ACCOUNT_FEE, "FEE") in known:
                 continue
             rows.append(cash_txn(_iso(at), portfolio_id, "REAL", "FEE", f.amount_ils, "ILS", fx, ticker=ACCOUNT_FEE))
             fees += 1
 
-        held = ledger.groupby("asset_ticker")["position_delta"].sum()
-        held = {t: float(q) for t, q in held.items() if abs(q) > 1e-9}
-        currency_of = ledger[ledger["position_delta"] != 0].groupby("asset_ticker")["currency"].last().to_dict()
-        positions = dict(held)
+        held, _cash = _state(before)
         for ticker in sorted(set(held) | set(statement_qty)):
             delta = statement_qty.get(ticker, 0.0) - held.get(ticker, 0.0)
             if abs(delta) < 1e-9:
@@ -381,52 +515,56 @@ def import_statement(conn: sqlite3.Connection, st: Statement, portfolio_id: str 
             if ticker in statement_price:
                 price, currency = statement_price[ticker]
             else:  # it left the statement: sold at the last price we know
-                currency = currency_of.get(ticker, "USD")
-                closes = load_prices(conn, [ticker], end=st.date)[ticker].dropna()
-                if len(closes):
-                    price = float(closes.iloc[-1])
-                else:
-                    trades = ledger[(ledger["asset_ticker"] == ticker) & (ledger["position_delta"] != 0)]
-                    price = float(trades["price_native"].iloc[-1])
+                price, currency = _price_at(conn, before, [], ticker, when)
             action = "BUY" if delta > 0 else "SELL"
             rows.append(Txn(_iso(when), portfolio_id, "REAL", ticker, action, abs(delta), price, currency, fx))
             estimated.append({"kind": action, "ticker": ticker, "quantity": round(abs(delta), 6)})
-            positions[ticker] = positions.get(ticker, 0.0) + delta
 
-        cash = float(ledger["cash_delta_ils"].sum()) + sum(t.cash_delta_ils for t in rows)
+        _held, cash = _state(before, rows)
         gap = round((st.total_ils - holdings_value) - cash, 2)
         if abs(gap) >= 0.01:
             action = "DEPOSIT" if gap > 0 else "WITHDRAWAL"
             rows.append(cash_txn(_iso(when), portfolio_id, "REAL", action, abs(gap), "ILS", fx))
             estimated.append({"kind": action, "amount_ils": abs(gap)})
-            cash += gap
 
-    # The statement is the truth: the books must close on its total before anything is written.
-    worth = cash + sum(q * statement_price[t][0] * conv(statement_price[t][1])
-                       for t, q in positions.items() if abs(q) > 1e-9 and t in statement_price)
-    stray = [t for t, q in positions.items() if abs(q) > 1e-9 and t not in statement_price]
-    if stray or abs(worth - st.total_ils) > INVARIANT_TOLERANCE:
-        raise RuntimeError(f"statement does not reconcile: {worth:.2f} vs {st.total_ils:.2f} {stray}")
+    # The next statement day keeps its positions and cash: its closing rows are rewritten around ours.
+    reclose: list[Txn] = []
+    removed = ledger.iloc[0:0]
+    target_qty: dict[str, float] = {}
+    target_cash = 0.0
+    if anchor is not None:
+        target_qty, target_cash = _state(ledger[ledger["timestamp"] <= anchor])
+        removed = rest[_is_closing(rest) & (rest["timestamp"] == anchor)]
+        kept = rest[rest["timestamp"] <= anchor].drop(removed.index)
+        reclose = _reclose(conn, portfolio_id, anchor, removed, kept, rows, target_qty, target_cash)
 
     try:
         ensure_portfolio(conn, portfolio_id, name, "REAL")
-        inserted = insert_txns(conn, rows)
+        drop = [int(i) for i in replaced["id"]] + [int(i) for i in removed["id"]]
+        if drop:
+            conn.execute(f"DELETE FROM wealth_transactions WHERE id IN ({','.join('?' * len(drop))})", drop)
+        inserted = insert_txns(conn, rows + reclose)
         day = st.date.normalize()
         for h in st.holdings:
             store_prices(conn, h.ticker, pd.Series([h.price], index=[day]))
         store_prices(conn, FX_TICKER, pd.Series([fx], index=[day]))
+        # The statement is the truth: the books must close on its total (and the next day on its own).
+        _verify(conn, portfolio_id, st, when, fx, anchor, target_qty, target_cash)
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     return {
         "statement_date": st.date.strftime("%Y-%m-%d"),
+        "placement": placement,
+        "refreshed": not replaced.empty,
+        "opening": placement in ("opening", "start"),
         "total_ils": st.total_ils,
-        "opening": opening,
         "holdings": len(st.holdings),
         "inserted": inserted,
         "dividends": dividends,
         "fees": fees,
         "estimated": estimated,
+        "reclosed": anchor.strftime("%Y-%m-%d") if anchor is not None else None,
         "unparsed": list(st.unparsed),
     }

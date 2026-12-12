@@ -892,8 +892,8 @@
         });
     }
 
-    // IBI's monthly PDF: the portfolio is brought up to the statement date, and the panel says
-    // what was read and what had to be estimated. It stays until the next action.
+    // IBI's monthly PDFs, one or many, old or new: each settles on its own date, and the panel says
+    // per statement what was read and what had to be estimated. It stays until the next action.
     var statementFile = $('[data-file="statement"]');
     var statementResult = $('[data-statement-result]');
     function hideStatementResult() { statementResult.hidden = true; }
@@ -915,37 +915,55 @@
         if (e.kind === 'DEPOSIT') return 'הפקדה משוערת: ' + num(money(e.amount_ils, 'ILS', 2));
         return 'משיכה משוערת: ' + num(money(e.amount_ils, 'ILS', 2));
     }
-    function renderStatementResult(res) {
+    // One block per statement, in date order: its date, where it settled, then what was read.
+    function statementBlock(res) {
+        var day = num(displayDate(res.statement_date));
+        var lead = res.refreshed ? day + ' עודכן: ' : '';
+        var counts = num(String(res.dividends)) + ' דיבידנדים, ' + num(String(res.fees)) + ' עמלות';
         var html;
-        if (res.opening) {
-            html = '<p>התיק נפתח ב-' + num(displayDate(res.statement_date)) + ': ' + num(String(res.holdings)) +
+        if (res.placement === 'opening') {
+            html = '<p>' + lead + 'התיק נפתח ב-' + day + ': ' + num(String(res.holdings)) +
                 ' ניירות, שווי ' + num(money(res.total_ils, 'ILS', 2)) + '.</p>';
+        } else if (res.placement === 'start') {
+            html = '<p>' + lead + 'ההיסטוריה מתחילה עכשיו ב-' + day + ': ' + num(String(res.holdings)) +
+                ' ניירות, שווי ' + num(money(res.total_ils, 'ILS', 2)) + '.</p>';
+        } else if (res.placement === 'between') {
+            html = '<p>' + (lead || day + ' ') + 'שובץ בין הדוחות: ' + counts + '</p>';
         } else {
-            html = '<p>' + num(String(res.dividends)) + ' דיבידנדים, ' + num(String(res.fees)) + ' עמלות</p>';
-            if (res.estimated && res.estimated.length) {
-                html += '<ul>' + res.estimated.map(function (e) {
-                    return '<li class="wl-estimated">' + estimatedLine(e) + '</li>';
-                }).join('') + '</ul>';
-            }
+            html = '<p>' + (lead || day + ': ') + counts + '</p>';
+        }
+        if (res.estimated && res.estimated.length) {
+            html += '<ul>' + res.estimated.map(function (e) {
+                return '<li class="wl-estimated">' + estimatedLine(e) + '</li>';
+            }).join('') + '</ul>';
         }
         if (res.unparsed && res.unparsed.length) {
             html += '<details><summary>שורות שלא זוהו: ' + num(String(res.unparsed.length)) + '</summary><pre dir="auto">' +
                 res.unparsed.map(esc).join('\n') + '</pre></details>';
         }
+        return '<div class="wl-statement">' + html + '</div>';
+    }
+    function renderStatementResult(res) {
+        var html = (res.statements || []).map(statementBlock).join('');
+        html += (res.failed || []).map(function (f) {
+            return '<p class="wl-failed">' + esc(f.filename) + ': ' + esc(f.detail) + '</p>';
+        }).join('');
         statementResult.classList.remove('is-error');
         statementResult.innerHTML = html;
         statementResult.hidden = false;
     }
     statementFile.addEventListener('change', function () {
-        var file = statementFile.files && statementFile.files[0];
-        if (!file) return;
+        var files = statementFile.files ? Array.prototype.slice.call(statementFile.files) : [];
+        if (!files.length) return;
         var btn = $('[data-add="statement"]');
         btn.disabled = true;
         hideStatementResult();
         var form = new FormData();
-        form.append('file', file);
+        files.forEach(function (file) { form.append('file', file); });
         request('POST', '/api/wealth/import/ibi-statement', form, true).then(function (res) {
-            toast('הדוח של ' + displayDate(res.statement_date) + ' נקלט');
+            var done = res.statements || [];
+            toast(done.length === 1 ? 'הדוח של ' + displayDate(done[0].statement_date) + ' נקלט'
+                : 'נקלטו ' + done.length + ' דוחות');
             renderStatementResult(res);
             return afterWrite();
         }).catch(function (err) {

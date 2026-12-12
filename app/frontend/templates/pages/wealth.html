@@ -3,7 +3,7 @@
 {% block title %}נטו - המנביטים{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="/static/css/wealth.css?v=20261212-pdf">
+<link rel="stylesheet" href="/static/css/wealth.css?v=20261212-backfill">
 {% endblock %}
 
 {% block body_class %}has-section-header{% endblock %}
@@ -111,7 +111,8 @@
                 <button type="button" class="wl-btn" data-add="shadow" aria-expanded="false" aria-controls="wl-form-shadow">תיק נייר חדש</button>
                 <button type="button" class="wl-btn wl-btn-quiet" data-refresh>רענון שערים</button>
             </div>
-            <input type="file" accept=".pdf,application/pdf" data-file="statement" hidden>
+            <p class="wl-muted wl-lede">אפשר לבחור כמה דוחות יחד, גם ישנים — כל דוח משתבץ בתאריך שלו</p>
+            <input type="file" accept=".pdf,application/pdf" data-file="statement" multiple hidden>
             <input type="file" accept=".csv,.xlsx,.xls,text/csv" data-file="ibi" hidden>
             <div class="wl-result" role="status" aria-live="polite" data-statement-result hidden></div>
             <ul class="wl-errors" data-ibi-errors hidden></ul>
@@ -142,5 +143,5 @@
 </div>
 <script type="application/json" id="wealth-data">{{ client_data|tojson }}</script>
 <script src="/static/js/vendor/chart.umd.min.js"></script>
-<script src="/static/js/pages/wealth-terminal.js?v=20261212-pdf"></script>
+<script src="/static/js/pages/wealth-terminal.js?v=20261212-backfill"></script>
 {% endblock %}

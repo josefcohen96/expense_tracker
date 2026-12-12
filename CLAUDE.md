@@ -193,12 +193,19 @@ from `/api/wealth`. Linked from `/more` and the desktop navbar/footer, for Yosef
   browser from `daily_return`) → adding data (IBI monthly PDF, IBI CSV/Excel, provident form/file, paper model, price refresh; after
   any write the page asks `/market/refresh` itself, best effort).
 - IBI's monthly PDF statement (`POST /api/wealth/import/ibi-statement`, `services/wealth/statement.py`): the
-  statement is the truth. The first one opens the portfolio (a deposit of the total, a BUY per security at the
-  statement price with the statement's cost in `basis_ils`); a later one adds the month's dividends (with both tax
-  lines) and the account fee, then closes the books on the statement's total — a position change becomes a BUY/SELL
-  at the statement price, a cash gap a DEPOSIT/WITHDRAWAL — and returns those rows as `estimated`. pypdf gives
-  Hebrew in visual order, so keywords are matched both ways. Every statement upserts its prices and USD rate into
-  `wealth_prices`. A statement not newer than the portfolio's last row is refused (422). No real statement is ever
+  statement is the truth **on its own date** (השלמת עבר). The route takes several files at once (field `file`
+  repeated), imports them oldest first, each in its own transaction, and reports `statements` + `failed`. A
+  *closing row* = BUY/SELL/DEPOSIT/WITHDRAWAL stamped at exactly 12:00 (DIVIDEND/FEE rows are never deleted);
+  closing rows already on the statement's day are replaced (`refreshed`), then it is placed (`placement`):
+  `opening` (empty ledger) / `start` (only later rows) open the portfolio — a deposit of the total, a BUY per
+  security at the statement price with the statement's cost in `basis_ils`, movement lines ignored; `between` /
+  `latest` add the month's dividends (with both tax lines) and the account fee not already there, then close the
+  books on the statement's total — a position change becomes a BUY/SELL at the statement price, a cash gap a
+  DEPOSIT/WITHDRAWAL — returned as `estimated`. With later rows, the next statement day N is re-closed
+  (`reclosed`): its closing rows are rewritten so positions and cash after N do not move (a re-closed BUY keeps
+  the deleted row's `basis_ils` pro rata). Later rows but no later statement day (only CSV trades) = 422, nothing
+  written. Any order of uploads gives the same books. pypdf gives Hebrew in visual order, so keywords are matched
+  both ways. Every statement upserts its prices and USD rate into `wealth_prices`. No real statement is ever
   committed; tests use invented numbers.
 - Costs: `CostModel.fx_spread_pct` = 0.7% (IBI's conversion fee under $15,000). `market.refresh` survives a ticker
   Yahoo does not know (0 rows for it) and only fails when nothing at all could be fetched.
@@ -326,7 +333,7 @@ Lives in `recurrence.py`. Uses a **catch-up / materialization** model — not re
 | `debug_logs_router` | (no prefix) | Debug log viewer |
 | `today_api` | `/api` | `GET /today` (היום aggregate), `GET /quick-add/options` |
 | `wealth_router` | (no prefix) | `GET /wealth` (נטו page shell) |
-| `wealth_api` | `/api/wealth` | `GET /portfolios`, `/timeseries`, `/leaderboard` (`mode`, `currency`, `start`, `end`), `/portfolios/{id}/holdings`, `/portfolios/{id}/transactions`; `DELETE /portfolios/{id}`; `POST /market/refresh`, `/import/ibi`, `/import/ibi-statement` (monthly PDF), `/import/provident`, `/provident/entry`, `/shadow/portfolios`, `/shadow/orders`, `/shadow/target-weights` (the last three also by bearer token) |
+| `wealth_api` | `/api/wealth` | `GET /portfolios`, `/timeseries`, `/leaderboard` (`mode`, `currency`, `start`, `end`), `/portfolios/{id}/holdings`, `/portfolios/{id}/transactions`; `DELETE /portfolios/{id}`; `POST /market/refresh`, `/import/ibi`, `/import/ibi-statement` (monthly PDFs, one or many, any date), `/import/provident`, `/provident/entry`, `/shadow/portfolios`, `/shadow/orders`, `/shadow/target-weights` (the last three also by bearer token) |
 
 ---
 

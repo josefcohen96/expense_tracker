@@ -5,6 +5,7 @@ visual (reversed) order, so every fixture exists in both directions.
 """
 from __future__ import annotations
 
+import itertools
 import sqlite3
 from datetime import date
 
@@ -15,10 +16,11 @@ from wealth_seed import wipe
 from app.backend.app.db import wealth as wealth_schema
 from app.backend.app.services.wealth import statement
 from app.backend.app.services.wealth.analytics import holdings, portfolio_valuation
-from app.backend.app.services.wealth.ledger import load_ledger
+from app.backend.app.services.wealth.ledger import COLUMNS, Txn, ensure_portfolio, insert_txns, load_ledger
 
 FIRST = date(2026, 9, 30)
 SECOND = date(2026, 10, 30)
+THIRD = date(2026, 11, 30)
 
 
 # -- fixtures -------------------------------------------------------------------
@@ -77,6 +79,22 @@ def second_statement(visual: bool = True) -> list[str]:
     ]
 
 
+def third_statement(visual: bool = True) -> list[str]:
+    """A month later: TSM left, NVDA came in, a dividend and the account fee."""
+    return [
+        _date_line(THIRD, visual),
+        "32.27 2,640.00 2,439.40 6400.00 11.00  COCA-COLA (KO) 11110001",
+        "13.75 1,125.00 1,100.00 15000.00 2.00  NVIDIA (NVDA) 11110005",
+        f"12.71 1,040.00 900.00 5200.00 20.00  {heb('טבע', visual)} 62900004",
+        f"36.67 3,000.00 {heb('יתרה כספית', visual)}",
+        f"4.58 375.00 0.00 375.00 100.00 {heb('דולר ארה״ב', visual)} 00099028",
+        f"100.00 8,180.00 {heb('סה\"כ', visual)}",
+        _move("16/11/26", "70.00", "0.00", "0.00", "375.00", "6.00", "הפ/דיב", "KO US", "99028", "15/11/26", visual),
+        _move("16/11/26", "68.50", "0.00", "0.00", "375.00", "-1.50", "מש/מסח", "KO US", "99028", "15/11/26", visual),
+        _move("02/12/26", "0.00", "0.00", "-15.00", "0.00", "0.00", "ד.טפול", "דמי שימוש/ניהול", "900", "30/11/26", visual),
+    ]
+
+
 def memory_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
@@ -90,6 +108,31 @@ def conn():
     connection = memory_db()
     yield connection
     connection.close()
+
+
+STATEMENTS = {"A": first_statement, "B": second_statement, "C": third_statement}
+
+
+def books(conn) -> list[tuple]:
+    """Every ledger row without its id, floats rounded, in a fixed order: two ledgers compare equal."""
+    def cell(value):
+        return repr(round(value, 6) + 0.0) if isinstance(value, float) else repr(value)
+
+    rows = conn.execute(f"SELECT {','.join(COLUMNS)} FROM wealth_transactions").fetchall()
+    return sorted(tuple(cell(v) for v in row) for row in rows)
+
+
+def state_after(conn, day: date) -> tuple[dict[str, float], float]:
+    """Quantity per ticker and cash after every row up to the statement time of `day`."""
+    ledger = load_ledger(conn, "ibi-spark")
+    upto = ledger[ledger["timestamp"] <= pd.Timestamp(day) + pd.Timedelta(hours=12)]
+    qty = upto.groupby("asset_ticker")["position_delta"].sum()
+    return ({t: round(float(q), 6) for t, q in qty.items() if abs(q) > 1e-9},
+            float(upto["cash_delta_ils"].sum()))
+
+
+def load(conn, *names: str) -> list[dict]:
+    return [statement.import_statement(conn, statement.parse_statement(STATEMENTS[n]())) for n in names]
 
 
 def minimal_pdf(lines: list[str]) -> bytes:
@@ -234,13 +277,13 @@ def test_later_statement_reconciles_to_the_total(conn):
 
 # -- criterion 4: the same statement twice, not a statement ------------------------------------
 
-def test_the_same_statement_twice_writes_nothing(conn):
+def test_the_same_statement_twice_changes_nothing(conn):
     st = statement.parse_statement(first_statement())
     statement.import_statement(conn, st)
-    before = conn.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0]
-    with pytest.raises(statement.AlreadyImported):
-        statement.import_statement(conn, st)
-    assert conn.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0] == before
+    before = books(conn)
+    again = statement.import_statement(conn, st)
+    assert again["refreshed"] is True and again["placement"] == "opening" and again["reclosed"] is None
+    assert books(conn) == before
 
 
 def test_a_statement_that_does_not_add_up_writes_nothing(conn):
@@ -251,6 +294,122 @@ def test_a_statement_that_does_not_add_up_writes_nothing(conn):
     with pytest.raises(RuntimeError):
         statement.import_statement(conn, broken)
     assert conn.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0] == 5
+
+
+# -- statements in any order (השלמת עבר) ------------------------------------------------------
+
+def _file_trades_in_october(connection) -> None:
+    """What an IBI CSV import leaves: trades at their own hour, no statement day."""
+    ensure_portfolio(connection, "ibi-spark", "תיק IBI", "REAL")
+    insert_txns(connection, [
+        Txn("2026-10-05T10:00:00", "ibi-spark", "REAL", "CASH", "DEPOSIT", 1000.0, 1.0, "ILS", 3.7),
+        Txn("2026-10-05T10:30:00", "ibi-spark", "REAL", "KO", "BUY", 2.0, 62.0, "USD", 3.7),
+    ])
+
+
+def test_third_statement_parses():
+    st = statement.parse_statement(third_statement())
+    assert st.date == pd.Timestamp(THIRD) and st.fx == pytest.approx(3.75)
+    assert {h.ticker: h.quantity for h in st.holdings} == {"KO": 11, "NVDA": 2, "IL-62900004": 20}
+    assert [(d.ticker, d.gross_usd, d.tax_usd) for d in st.dividends] == [("KO", 6.0, 1.5)]
+    assert [f.amount_ils for f in st.fees] == [15.0]
+
+
+def test_an_older_statement_becomes_the_opening(conn):
+    load(conn, "B")
+    after_b = state_after(conn, SECOND)
+    (result,) = load(conn, "A")
+    assert (result["placement"], result["opening"], result["refreshed"], result["reclosed"]) == (
+        "start", True, False, "2026-10-30")
+    assert result["estimated"] == [] and result["dividends"] == 0
+
+    ledger = load_ledger(conn, "ibi-spark")
+    assert ledger["timestamp"].min() == pd.Timestamp(2026, 9, 30, 12)
+    qty, cash = state_after(conn, SECOND)
+    assert qty == after_b[0] and cash == pytest.approx(after_b[1], abs=0.01)
+    v = portfolio_valuation(conn, "ibi-spark")
+    assert v.daily.at[pd.Timestamp(FIRST), "value_ils"] == pytest.approx(7947.40, abs=0.05)
+    assert v.daily.at[pd.Timestamp(SECOND), "value_ils"] == pytest.approx(8448.40, abs=0.05)
+
+
+def test_a_statement_between_two_others_keeps_the_later_day(conn):
+    load(conn, "A", "C")
+    after_c = state_after(conn, THIRD)
+    (result,) = load(conn, "B")
+    assert (result["placement"], result["opening"], result["reclosed"]) == ("between", False, "2026-11-30")
+    assert (result["dividends"], result["fees"]) == (1, 1)
+    assert [e["kind"] for e in result["estimated"]] == ["BUY", "SELL", "DEPOSIT"]
+
+    at_b, cash_b = state_after(conn, SECOND)
+    assert at_b == {"KO": 11, "TSM": 2.5, "IL-62900004": 20}
+    st = statement.parse_statement(second_statement())
+    value = sum(h.quantity * h.price * (st.fx if h.currency == "USD" else 1.0) for h in st.holdings)
+    assert cash_b + value == pytest.approx(8448.40, abs=0.05)
+    qty, cash = state_after(conn, THIRD)
+    assert qty == after_c[0] and cash == pytest.approx(after_c[1], abs=0.01)
+    rows = load_ledger(conn, "ibi-spark")
+    assert len(rows[(rows["action"] == "DIVIDEND") & (rows["timestamp"] == pd.Timestamp(2026, 10, 15, 12))]) == 1
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations("ABC")), ids="".join)
+def test_any_order_then_one_batch_gives_the_same_books(order):
+    reference = memory_db()
+    load(reference, "A", "B", "C")
+    expected = books(reference)
+    reference.close()
+
+    connection = memory_db()
+    try:
+        load(connection, *order)
+        results = load(connection, "A", "B", "C")  # one batch: the route imports oldest first
+        assert all(r["refreshed"] for r in results)
+        assert books(connection) == expected
+    finally:
+        connection.close()
+
+
+def test_reupload_recovers_dividends_the_opening_dropped(conn):
+    load(conn, "B", "A")
+    rows = load_ledger(conn, "ibi-spark")
+    assert not (rows["action"] == "DIVIDEND").any()  # B was the opening: its movements were ignored
+    (result,) = load(conn, "B")
+    assert (result["placement"], result["refreshed"], result["dividends"], result["fees"]) == ("latest", True, 1, 1)
+    rows = load_ledger(conn, "ibi-spark")
+    div = rows[rows["action"] == "DIVIDEND"]
+    assert list(div["timestamp"]) == [pd.Timestamp(2026, 10, 15, 12)] and list(div["asset_ticker"]) == ["KO"]
+
+
+def test_reclose_keeps_statement_basis_proportionally(conn):
+    load(conn, "B", "A")  # B opened with KO 11 at a cost of 2,210; A holds 10 of them
+    rows = load_ledger(conn, "ibi-spark")
+    buy = rows[(rows["timestamp"] == pd.Timestamp(2026, 10, 30, 12)) & (rows["action"] == "BUY")]
+    ko = buy[buy["asset_ticker"] == "KO"].iloc[0]
+    assert ko["quantity"] == pytest.approx(1.0)
+    assert ko["basis_ils"] == pytest.approx(round(2210.0 * 1 / 11, 2))
+    assert ko["price_native"] == pytest.approx(62.0) and ko["fx_rate_usd_ils"] == pytest.approx(3.70)
+    sell = rows[(rows["timestamp"] == pd.Timestamp(2026, 10, 30, 12)) & (rows["action"] == "SELL")]
+    assert list(sell["asset_ticker"]) == ["ZS"] and sell["basis_ils"].isna().all()
+
+
+def test_no_later_statement_day_is_refused(conn):
+    _file_trades_in_october(conn)
+    conn.commit()
+    before = books(conn)
+    with pytest.raises(statement.NoLaterStatement):
+        load(conn, "A")
+    assert books(conn) == before
+    assert conn.execute("SELECT COUNT(*) FROM wealth_prices").fetchone()[0] == 0
+
+
+def test_a_reclose_that_misses_the_target_writes_nothing(conn, monkeypatch):
+    load(conn, "B")
+    before = books(conn)
+    real = statement._reclose
+    monkeypatch.setattr(statement, "_reclose", lambda *args: real(*args)[:-1])  # drop one closing row
+    with pytest.raises(RuntimeError):
+        load(conn, "A")
+    assert books(conn) == before
+    assert conn.execute("SELECT COUNT(*) FROM wealth_prices WHERE date = '2026-09-30'").fetchone()[0] == 0
 
 
 # -- criterion 5: a real PDF ---------------------------------------------------------------
@@ -323,25 +482,31 @@ def _live_statement_module():
     return importlib.import_module("app.backend.app.services.wealth.statement")
 
 
-def test_route_opens_then_refuses_the_same_statement(app_client, wealth_db, monkeypatch):
+def test_route_opens_then_refreshes_the_same_statement(app_client, wealth_db, monkeypatch):
     live = _live_statement_module()
     monkeypatch.setattr(live, "extract_lines", lambda _bytes: first_statement())
     r = _upload(app_client)
     assert r.status_code == 200, r.text
-    body = r.json()
-    assert (body["statement_date"], body["opening"], body["holdings"], body["inserted"]) == ("2026-09-30", True, 4, 5)
+    (body,) = r.json()["statements"]
+    assert r.json()["failed"] == []
+    assert (body["filename"], body["statement_date"], body["placement"], body["opening"], body["holdings"],
+            body["inserted"]) == ("ibi.pdf", "2026-09-30", "opening", True, 4, 5)
     assert body["total_ils"] == pytest.approx(7947.40)
     name = wealth_db.execute("SELECT name FROM wealth_portfolios WHERE id = 'ibi-spark'").fetchone()[0]
     assert name == "תיק IBI"
 
+    before = books(wealth_db)
     again = _upload(app_client)
-    assert again.status_code == 422 and again.json()["detail"] == "הדוח של 30/09/2026 כבר נקלט"
-    assert wealth_db.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0] == 5
+    assert again.status_code == 200, again.text
+    assert again.json()["statements"][0]["refreshed"] is True
+    assert books(wealth_db) == before
 
     monkeypatch.setattr(live, "extract_lines", lambda _bytes: second_statement())
     later = _upload(app_client)
     assert later.status_code == 200, later.text
-    assert [e["kind"] for e in later.json()["estimated"]] == ["BUY", "SELL", "DEPOSIT"]
+    (body,) = later.json()["statements"]
+    assert body["placement"] == "latest" and body["reclosed"] is None
+    assert [e["kind"] for e in body["estimated"]] == ["BUY", "SELL", "DEPOSIT"]
 
 
 def test_route_refuses_what_is_not_a_statement(app_client, wealth_db):
@@ -384,20 +549,65 @@ def test_conversion_spread_is_ibis_point_seven_percent():
     assert IBI_COSTS.fx_spread_pct == SHADOW_COSTS.fx_spread_pct == 0.007
 
 
-def test_route_says_why_an_older_statement_is_refused(app_client, wealth_db, monkeypatch):
-    """A statement older than the portfolio's last row was never imported: the message must not say it was."""
+def test_route_places_an_older_statement_before_the_rest(app_client, wealth_db, monkeypatch):
+    """A statement older than the portfolio is no longer refused: it becomes the opening."""
     live = _live_statement_module()
     monkeypatch.setattr(live, "extract_lines", lambda _bytes: second_statement())
     assert _upload(app_client).status_code == 200
-    before = wealth_db.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0]
 
     monkeypatch.setattr(live, "extract_lines", lambda _bytes: first_statement())
     older = _upload(app_client)
-    assert older.status_code == 422
-    detail = older.json()["detail"]
-    assert "כבר נקלט" not in detail
-    assert detail.startswith("הדוח של 30/09/2026 ישן מהנתונים שכבר בתיק (עד 30/10/2026)")
-    assert wealth_db.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0] == before
+    assert older.status_code == 200, older.text
+    (body,) = older.json()["statements"]
+    assert (body["placement"], body["opening"], body["reclosed"]) == ("start", True, "2026-10-30")
+
+
+def test_route_says_why_a_statement_cannot_be_placed(app_client, wealth_db, monkeypatch):
+    _file_trades_in_october(wealth_db)
+    wealth_db.commit()
+    live = _live_statement_module()
+    monkeypatch.setattr(live, "extract_lines", lambda _bytes: first_statement())
+    r = _upload(app_client)
+    assert r.status_code == 422
+    assert r.json()["detail"] == ("אחרי 30/09/2026 יש בתיק רק תנועות מקובץ, בלי דוח חודשי — "
+                                  "אי אפשר לשבץ דוח באמצע")
+    assert wealth_db.execute("SELECT COUNT(*) FROM wealth_transactions").fetchone()[0] == 2
+
+
+def _many(client, *named: tuple[str, bytes]):
+    return client.post("/api/wealth/import/ibi-statement",
+                       files=[("file", (filename, content, "application/pdf")) for filename, content in named])
+
+
+def _by_content(monkeypatch):
+    live = _live_statement_module()
+    pages = {b"A": first_statement(), b"B": second_statement(), b"C": third_statement(), b"X": ["hello", "1.00 x"]}
+    monkeypatch.setattr(live, "extract_lines", lambda content: pages[content])
+
+
+def test_route_takes_many_files_oldest_first(app_client, wealth_db, monkeypatch, conn):
+    _by_content(monkeypatch)
+    r = _many(app_client, ("nov.pdf", b"C"), ("oct.pdf", b"B"), ("sep.pdf", b"A"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["failed"] == []
+    assert [(s["filename"], s["statement_date"], s["placement"]) for s in body["statements"]] == [
+        ("sep.pdf", "2026-09-30", "opening"), ("oct.pdf", "2026-10-30", "latest"),
+        ("nov.pdf", "2026-11-30", "latest")]
+    load(conn, "A", "B", "C")
+    assert books(wealth_db) == books(conn)
+
+
+def test_route_reports_a_bad_file_and_imports_the_rest(app_client, wealth_db, monkeypatch):
+    _by_content(monkeypatch)
+    r = _many(app_client, ("oct.pdf", b"B"), ("notes.pdf", b"X"), ("sep.pdf", b"A"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [s["statement_date"] for s in body["statements"]] == ["2026-09-30", "2026-10-30"]
+    assert body["failed"] == [{"filename": "notes.pdf", "detail": "לא זיהיתי דוח חודשי של IBI בקובץ"}]
+
+    only_bad = _many(app_client, ("notes.pdf", b"X"))
+    assert only_bad.status_code == 422 and only_bad.json()["detail"] == "לא זיהיתי דוח חודשי של IBI בקובץ"
 
 
 # -- another statement's text in the page background ---------------------------------------------

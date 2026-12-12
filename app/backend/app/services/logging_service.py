@@ -1,8 +1,38 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 from pathlib import Path
+
+# The expense shortcut's personal link carries its token in the path (/api/shortcut/<token>/...).
+_SHORTCUT_TOKEN = re.compile(r"/api/shortcut/[^/\s?\"]+/")
+_SHORTCUT_MASK = "/api/shortcut/***/"
+
+
+def _mask(value):
+    if isinstance(value, str) and "/api/shortcut/" in value:
+        return _SHORTCUT_TOKEN.sub(_SHORTCUT_MASK, value)
+    return value
+
+
+class ShortcutTokenFilter(logging.Filter):
+    """Masks the shortcut token in access-log records (uvicorn puts the path in `record.args`)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_mask(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {k: _mask(v) for k, v in record.args.items()}
+        record.msg = _mask(record.msg)
+        return True
+
+
+def install_access_log_filter() -> None:
+    """Attach the token mask to `uvicorn.access` once (idempotent)."""
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, ShortcutTokenFilter) for f in access.filters):
+        access.addFilter(ShortcutTokenFilter())
 
 
 class PrintToLogHandler:
@@ -125,6 +155,7 @@ def configure_logging(log_dir: Path) -> None:
             if isinstance(h, logging.FileHandler)
         ):
             lg.addHandler(server_handler)
+    install_access_log_filter()
 
 
 def redirect_prints_to_logs() -> PrintToLogHandler:

@@ -310,6 +310,28 @@
 }
 /* main.css caps every canvas at 220px on phones; this chart sizes itself to its box. */
 .wealth .wl-chart canvas { max-height: none !important; }
+.wealth .wl-tip {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  min-width: 150px;
+  max-width: 230px;
+  padding: 8px 10px;
+  border: 1px solid var(--wl-line);
+  border-radius: 8px;
+  background: rgba(20, 27, 37, 0.94);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.wealth .wl-tip[hidden] { display: none; }
+@media (max-width: 639px) {
+  .wealth .wl-tip { min-width: 0; max-width: 180px; padding: 6px 8px; font-size: 11px; line-height: 1.4; }
+}
+.wealth .wl-tip-date { color: var(--wl-muted); margin-bottom: 4px; }
+.wealth .wl-tip-row { display: flex; align-items: center; gap: 6px; }
+.wealth .wl-tip-row .wl-dot { margin: 0; flex: none; }
+.wealth .wl-tip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wealth .wl-tip-gap { color: var(--wl-gold); font-size: 11px; padding-inline-start: 16px; }
 
 /* ---------- tables ---------- */
 .wealth .wl-scroll {

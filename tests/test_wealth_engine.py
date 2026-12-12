@@ -431,8 +431,8 @@ def test_usd_buy_pays_commission_floor_and_fx_spread():
     buy, spread = acct.txns[1], acct.txns[2]
     assert buy.commission_ils == pytest.approx(5 * 4.0)  # 0.08% of $1000 is below the $5 floor
     assert (spread.action, spread.asset_ticker) == ("FEE", "FX_SPREAD")
-    assert spread.notional_ils == pytest.approx(4000 * 0.002)
-    assert acct.cash_ils == pytest.approx(5000 - 4000 - 20 - 8)
+    assert spread.notional_ils == pytest.approx(4000 * 0.007)  # IBI: 0.7% per conversion under $15,000
+    assert acct.cash_ils == pytest.approx(5000 - 4000 - 20 - 28)
 
 
 def test_percentage_commission_above_the_floor():

@@ -28,7 +28,7 @@ from .config import ACTIONS, CASH_TICKER, CURRENCIES, PORTFOLIO_TYPES
 
 COLUMNS = [
     "timestamp", "portfolio_id", "portfolio_type", "asset_ticker", "action", "quantity",
-    "price_native", "currency", "fx_rate_usd_ils", "commission_ils", "tax_withheld_ils",
+    "price_native", "currency", "fx_rate_usd_ils", "commission_ils", "tax_withheld_ils", "basis_ils",
 ]
 
 _CASH_SIGN = {"DEPOSIT": 1, "WITHDRAWAL": -1, "BUY": -1, "SELL": 1, "DIVIDEND": 1, "FEE": -1}
@@ -49,6 +49,8 @@ class Txn:
     fx_rate_usd_ils: float
     commission_ils: float = 0.0
     tax_withheld_ils: float = 0.0
+    # Tax cost of a BUY when it is not what was paid (an opening position taken from a statement).
+    basis_ils: float | None = None
 
     def __post_init__(self) -> None:
         if self.portfolio_type not in PORTFOLIO_TYPES:
@@ -63,6 +65,8 @@ class Txn:
             raise ValueError("fx_rate_usd_ils must be positive")
         if self.commission_ils < 0 or self.tax_withheld_ils < 0:
             raise ValueError("commission_ils and tax_withheld_ils must be non-negative")
+        if self.basis_ils is not None and self.basis_ils < 0:
+            raise ValueError("basis_ils must be non-negative")
 
     @property
     def notional_ils(self) -> float:
@@ -110,6 +114,14 @@ def load_ledger(conn: sqlite3.Connection, portfolio_id: str | None = None) -> pd
         sql += " WHERE portfolio_id = ?"
         params = (portfolio_id,)
     return enrich(pd.read_sql_query(sql, conn, params=params))
+
+
+def lot_cost(row) -> float:
+    """Cost of the tax lot a BUY row opens: its basis when the row carries one, else what was paid."""
+    basis = getattr(row, "basis_ils", None)
+    if basis is not None and not pd.isna(basis):
+        return float(basis)
+    return row.notional_ils + row.commission_ils
 
 
 def enrich(frame: pd.DataFrame) -> pd.DataFrame:

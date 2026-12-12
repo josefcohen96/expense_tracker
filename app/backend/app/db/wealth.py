@@ -35,13 +35,23 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             currency         TEXT NOT NULL CHECK (currency IN ('USD','ILS')),
             fx_rate_usd_ils  REAL NOT NULL CHECK (fx_rate_usd_ils > 0),
             commission_ils   REAL NOT NULL DEFAULT 0 CHECK (commission_ils >= 0),
-            tax_withheld_ils REAL NOT NULL DEFAULT 0 CHECK (tax_withheld_ils >= 0)
+            tax_withheld_ils REAL NOT NULL DEFAULT 0 CHECK (tax_withheld_ils >= 0),
+            basis_ils        REAL DEFAULT NULL
         )
     """)
     cur.execute(
         "CREATE INDEX IF NOT EXISTS idx_wealth_tx_portfolio_time "
         "ON wealth_transactions (portfolio_id, timestamp)"
     )
+
+    # --- Migrations ---
+    # basis_ils: tax cost of a BUY that is not what was paid (opening positions from an IBI statement).
+    try:
+        cols = [r[1] for r in cur.execute("PRAGMA table_info('wealth_transactions')").fetchall()]
+        if "basis_ils" not in cols:
+            cur.execute("ALTER TABLE wealth_transactions ADD COLUMN basis_ils REAL DEFAULT NULL")
+    except Exception:
+        pass  # Migration best-effort; do not fail app startup
 
     # Daily closes in the instrument's own currency: Yahoo cache, USDILS=X and implied fund NAVs.
     cur.execute("""

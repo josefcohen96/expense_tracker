@@ -3,7 +3,7 @@
 {% block title %}נטו - המנביטים{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="/static/css/wealth.css?v=20261212">
+<link rel="stylesheet" href="/static/css/wealth.css?v=20261212-pdf">
 {% endblock %}
 
 {% block body_class %}has-section-header{% endblock %}
@@ -47,7 +47,7 @@
 
     <main class="wl-main">
         <h1 class="wl-title">נטו</h1>
-        <p class="wl-empty" data-when="empty">עוד אין כאן נתונים. מתחילים בייבוא דוח תנועות מ-IBI או ביתרה של קופת הגמל.</p>
+        <p class="wl-empty" data-when="empty">עוד אין כאן נתונים. מתחילים בדוח החודשי של IBI או ביתרה של קופת הגמל.</p>
 
         <div class="wl-error" role="alert" data-error hidden></div>
         <div class="wl-notices" data-notices></div>
@@ -105,12 +105,15 @@
         <section class="wl-panel wl-add" aria-labelledby="wl-add-title">
             <h2 class="wl-panel-title" id="wl-add-title">הוספת נתונים</h2>
             <div class="wl-add-row">
-                <button type="button" class="wl-btn" data-add="ibi">ייבוא מ-IBI</button>
+                <button type="button" class="wl-btn" data-add="statement">דוח חודשי מ-IBI (PDF)</button>
+                <button type="button" class="wl-btn" data-add="ibi">קובץ תנועות (CSV / Excel)</button>
                 <button type="button" class="wl-btn" data-add="provident" aria-expanded="false" aria-controls="wl-form-provident">דוח קופת גמל</button>
                 <button type="button" class="wl-btn" data-add="shadow" aria-expanded="false" aria-controls="wl-form-shadow">תיק נייר חדש</button>
                 <button type="button" class="wl-btn wl-btn-quiet" data-refresh>רענון שערים</button>
             </div>
+            <input type="file" accept=".pdf,application/pdf" data-file="statement" hidden>
             <input type="file" accept=".csv,.xlsx,.xls,text/csv" data-file="ibi" hidden>
+            <div class="wl-result" role="status" aria-live="polite" data-statement-result hidden></div>
             <ul class="wl-errors" data-ibi-errors hidden></ul>
 
             <form class="wl-form" id="wl-form-provident" data-form="provident" hidden>
@@ -139,5 +142,5 @@
 </div>
 <script type="application/json" id="wealth-data">{{ client_data|tojson }}</script>
 <script src="/static/js/vendor/chart.umd.min.js"></script>
-<script src="/static/js/pages/wealth-terminal.js?v=20261212"></script>
+<script src="/static/js/pages/wealth-terminal.js?v=20261212-pdf"></script>
 {% endblock %}

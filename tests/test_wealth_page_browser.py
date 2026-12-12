@@ -208,8 +208,8 @@ def test_the_empty_state(browser, live_server, wealth_db):
     try:
         root = page.locator("#wealth-root")
         expect(root).to_have_attribute("data-empty", "true")
-        expect(page.get_by_text("עוד אין כאן נתונים. מתחילים בייבוא דוח תנועות מ-IBI או ביתרה של קופת הגמל.")).to_be_visible()
-        for label in ("ייבוא מ-IBI", "דוח קופת גמל", "תיק נייר חדש"):
+        expect(page.get_by_text("עוד אין כאן נתונים. מתחילים בדוח החודשי של IBI או ביתרה של קופת הגמל.")).to_be_visible()
+        for label in ("דוח חודשי מ-IBI (PDF)", "קובץ תנועות (CSV / Excel)", "דוח קופת גמל", "תיק נייר חדש"):
             expect(page.get_by_role("button", name=label, exact=True)).to_be_visible()
         expect(page.locator("[data-strip]")).to_be_hidden()
         expect(page.locator(".wl-bar")).to_be_hidden()
@@ -245,6 +245,53 @@ def test_delete_waits_for_the_undo_window(browser, live_server, market):
         expect(page.locator("[data-tab-id='shadow-trend']")).to_have_count(0, timeout=TIMEOUT)
         assert len(deletes) == 1
         assert market.execute("SELECT COUNT(*) FROM wealth_portfolios WHERE id = 'shadow-trend'").fetchone()[0] == 0
+        assert errors == [], errors
+    finally:
+        context.close()
+
+
+def test_the_monthly_pdf_statement_upload(browser, live_server, market):
+    """The PDF button posts the file, then shows what was read and what had to be estimated."""
+    import json
+
+    context, page, errors = _open(browser, live_server, "phone")
+    try:
+        reply = {
+            "statement_date": "2026-10-30", "total_ils": 8448.4, "opening": False, "holdings": 3, "inserted": 5,
+            "dividends": 1, "fees": 1,
+            "estimated": [{"kind": "BUY", "ticker": "KO", "quantity": 1},
+                          {"kind": "SELL", "ticker": "ZS", "quantity": 3},
+                          {"kind": "DEPOSIT", "amount_ils": 226.29}],
+            "unparsed": ["20/10/26 500.00 5.00 -229.40 6200.00 1.00 KO US 11110001 19/10/26"],
+        }
+        posted = []
+
+        def fulfil(route):
+            posted.append(route.request.post_data_buffer or b"")
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(reply))
+
+        page.route("**/api/wealth/import/ibi-statement", fulfil)
+        page.route("**/api/wealth/market/refresh", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='{"written": {}}'))
+        button = page.get_by_role("button", name="דוח חודשי מ-IBI (PDF)", exact=True)
+        expect(button).to_be_visible(timeout=TIMEOUT)
+        with page.expect_file_chooser() as chooser:
+            button.click()
+        chooser.value.set_files({"name": "ibi.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 test"})
+
+        panel = page.locator("[data-statement-result]")
+        expect(panel).to_be_visible(timeout=TIMEOUT)
+        expect(panel).to_contain_text("דיבידנדים")
+        expect(panel).to_contain_text("קנייה משוערת")
+        expect(panel).to_contain_text("מכירה משוערת")
+        expect(panel).to_contain_text("הפקדה משוערת")
+        expect(panel).to_contain_text("שורות שלא זוהו")
+        expect(page.locator("#qa-toast")).to_contain_text("הדוח של 30/10/2026 נקלט")
+        assert posted and b"ibi.pdf" in posted[0]
+
+        # The next action clears the panel
+        page.get_by_role("button", name="תיק נייר חדש", exact=True).click()
+        expect(panel).to_be_hidden()
         assert errors == [], errors
     finally:
         context.close()

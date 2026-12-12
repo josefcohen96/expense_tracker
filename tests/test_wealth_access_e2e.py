@@ -59,7 +59,7 @@ def test_app_import_does_not_load_the_engine(tmp_path):
     }
     probe = (
         "import sys; import app.backend.app.main; "
-        "print(sorted(m for m in ('pandas', 'yfinance', 'app.backend.app.services.wealth.analytics') "
+        "print(sorted(m for m in ('pandas', 'yfinance', 'pypdf', 'app.backend.app.services.wealth.analytics') "
         "if m in sys.modules))"
     )
     out = subprocess.run([sys.executable, "-c", probe], cwd=str(PROJECT_ROOT), env=env,

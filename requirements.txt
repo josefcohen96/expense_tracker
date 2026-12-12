@@ -17,3 +17,5 @@ pywebpush==2.5.0
 pandas==3.1.2
 numpy==2.5.5
 yfinance==1.8.0
+# נטו: IBI's monthly PDF statement (pure Python, imported lazily)
+pypdf==7.3.1

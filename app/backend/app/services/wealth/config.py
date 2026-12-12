@@ -28,7 +28,7 @@ class CostModel:
     commission_pct: float = 0.0008  # of trade notional
     commission_min_usd: float = 5.0  # floor for a USD-quoted trade
     commission_min_ils: float = 3.0  # floor for an ILS-quoted trade
-    fx_spread_pct: float = 0.002  # cost of converting ILS<->USD, of notional
+    fx_spread_pct: float = 0.007  # cost of converting ILS<->USD, of notional (IBI: 0.7% under $15,000)
     slippage_bps: float = 0.0  # paper-trading fill slippage, of notional
 
     def commission_ils(self, notional_native: float, currency: str, fx: float) -> float:

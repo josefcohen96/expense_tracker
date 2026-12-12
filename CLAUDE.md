@@ -20,7 +20,7 @@ It is deployed on **Railway** as a Docker container and is a server-rendered mon
 | Templating | Jinja2 3.1.6 (server-side rendered) |
 | Background jobs | APScheduler 3.10.4 |
 | Excel export | OpenPyXL 3.1.5 |
-| Investments engine (נטו) | pandas 3.1.2, numpy 2.5.5, yfinance 1.8.0 — imported lazily, never at app start |
+| Investments engine (נטו) | pandas 3.1.2, numpy 2.5.5, yfinance 1.8.0, pypdf 7.3.1 — imported lazily, never at app start |
 | Auth cookies | itsdangerous (signed cookies) |
 | Frontend JS | Vanilla JS, no bundler, no framework |
 | Charts | Chart.js (vendor-bundled) |
@@ -98,7 +98,8 @@ expense_tracker/
 │   │   │       │   ├── broker.py         # PaperAccount: intents → ledger rows with every cost applied
 │   │   │       │   ├── analytics.py      # Read side: timeseries, leaderboard, holdings
 │   │   │       │   ├── shadow.py         # ShadowBroker: paper-trading SDK for strategy code (conn required)
-│   │   │       │   └── importers.py      # IBI export + provident statements → ledger rows
+│   │   │       │   ├── importers.py      # IBI export + provident statements → ledger rows
+│   │   │       │   └── statement.py      # IBI monthly PDF (pypdf): parse, open or reconcile to its total
 │   │   │       ├── logging_service.py    # configure_logging(), print redirect
 │   │   │       └── production_logging.py # Railway-specific logging
 │   │   ├── backups/                 # ZIP and Excel backup files
@@ -189,8 +190,18 @@ from `/api/wealth`. Linked from `/more` and the desktop navbar/footer, for Yosef
 - The page: control bar (currency / truth mode / range, kept in `localStorage` `wealth_view_v1`) → truth strip
   (ברוטו ← אחרי עמלות ← אחרי עמלות ומס) → Chart.js growth chart with toggle pills → sortable risk-and-cost table
   → "בתוך התיק" (holdings, costs, delete with a 6 s `AppToast` undo) beside the what-if blend (computed in the
-  browser from `daily_return`) → adding data (IBI file, provident form/file, paper model, price refresh; after
+  browser from `daily_return`) → adding data (IBI monthly PDF, IBI CSV/Excel, provident form/file, paper model, price refresh; after
   any write the page asks `/market/refresh` itself, best effort).
+- IBI's monthly PDF statement (`POST /api/wealth/import/ibi-statement`, `services/wealth/statement.py`): the
+  statement is the truth. The first one opens the portfolio (a deposit of the total, a BUY per security at the
+  statement price with the statement's cost in `basis_ils`); a later one adds the month's dividends (with both tax
+  lines) and the account fee, then closes the books on the statement's total — a position change becomes a BUY/SELL
+  at the statement price, a cash gap a DEPOSIT/WITHDRAWAL — and returns those rows as `estimated`. pypdf gives
+  Hebrew in visual order, so keywords are matched both ways. Every statement upserts its prices and USD rate into
+  `wealth_prices`. A statement not newer than the portfolio's last row is refused (422). No real statement is ever
+  committed; tests use invented numbers.
+- Costs: `CostModel.fx_spread_pct` = 0.7% (IBI's conversion fee under $15,000). `market.refresh` survives a ticker
+  Yahoo does not know (0 rows for it) and only fails when nothing at all could be fetched.
 - First run: an IBI import fetches `USDILS=X` back to the file's earliest date (`importers.ensure_fx_cover`;
   502 when that fails and the file has no fx column). With no USD/ILS cached at all, an all-shekel portfolio
   (a provident fund) is valued on a flat 1.0 rate, holdings report `fx: null`, and the dollar view answers 400
@@ -241,7 +252,7 @@ All tables in a single SQLite file at `app/backend/data/budget.db`. Connection u
 
 **Wealth tables (נטו):**
 - `wealth_portfolios` — `id TEXT PK, name, portfolio_type ('REAL'|'PROVIDENT'|'SHADOW'), description`.
-- `wealth_transactions` — the ledger: `id, timestamp, portfolio_id (FK), portfolio_type, asset_ticker, action (BUY/SELL/DEPOSIT/WITHDRAWAL/FEE/DIVIDEND), quantity, price_native, currency (USD/ILS), fx_rate_usd_ils, commission_ils, tax_withheld_ils`; index on `(portfolio_id, timestamp)`. Quantities and prices are non-negative — the action carries the sign. FEE rows name their friction in `asset_ticker` (`FX_SPREAD`, `SLIPPAGE`, `MGMT_FEE`, `DEPOSIT_FEE`).
+- `wealth_transactions` — the ledger: `id, timestamp, portfolio_id (FK), portfolio_type, asset_ticker, action (BUY/SELL/DEPOSIT/WITHDRAWAL/FEE/DIVIDEND), quantity, price_native, currency (USD/ILS), fx_rate_usd_ils, commission_ils, tax_withheld_ils, basis_ils`; `basis_ils` (nullable, inline migration) is the tax cost of a BUY when it is not what was paid — only opening positions from an IBI statement carry it, and only tax lots read it; index on `(portfolio_id, timestamp)`. Quantities and prices are non-negative — the action carries the sign. FEE rows name their friction in `asset_ticker` (`FX_SPREAD`, `SLIPPAGE`, `MGMT_FEE`, `DEPOSIT_FEE`).
 - `wealth_prices` — `ticker, date, close`, PK `(ticker, date)`: Yahoo cache, `USDILS=X`, implied fund NAVs.
 
 **Migrations** are inline in each module's `ensure_schema(conn)` under `app/backend/app/db/` (called in order by `initialise_database()`: finance → wedding → renovation → workouts → wealth), using `PRAGMA table_info()` to detect and add missing columns. No migration framework is used.
@@ -315,7 +326,7 @@ Lives in `recurrence.py`. Uses a **catch-up / materialization** model — not re
 | `debug_logs_router` | (no prefix) | Debug log viewer |
 | `today_api` | `/api` | `GET /today` (היום aggregate), `GET /quick-add/options` |
 | `wealth_router` | (no prefix) | `GET /wealth` (נטו page shell) |
-| `wealth_api` | `/api/wealth` | `GET /portfolios`, `/timeseries`, `/leaderboard` (`mode`, `currency`, `start`, `end`), `/portfolios/{id}/holdings`, `/portfolios/{id}/transactions`; `DELETE /portfolios/{id}`; `POST /market/refresh`, `/import/ibi`, `/import/provident`, `/provident/entry`, `/shadow/portfolios`, `/shadow/orders`, `/shadow/target-weights` (the last three also by bearer token) |
+| `wealth_api` | `/api/wealth` | `GET /portfolios`, `/timeseries`, `/leaderboard` (`mode`, `currency`, `start`, `end`), `/portfolios/{id}/holdings`, `/portfolios/{id}/transactions`; `DELETE /portfolios/{id}`; `POST /market/refresh`, `/import/ibi`, `/import/ibi-statement` (monthly PDF), `/import/provident`, `/provident/entry`, `/shadow/portfolios`, `/shadow/orders`, `/shadow/target-weights` (the last three also by bearer token) |
 
 ---
 

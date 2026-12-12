@@ -70,6 +70,8 @@ def refresh(conn: sqlite3.Connection, tickers: Iterable[str], start: date, end: 
 
     end = end or date.today()
     written: dict[str, int] = {}
+    failures: list[Exception] = []
+    attempted = 0
     for ticker in dict.fromkeys([*tickers, FX_TICKER]):
         have = cached_range(conn, ticker)
         spans = [(start, end)]
@@ -80,18 +82,25 @@ def refresh(conn: sqlite3.Connection, tickers: Iterable[str], start: date, end: 
             if end > have[1]:
                 spans.append((have[1] + timedelta(days=1), end))
         count = 0
-        for span_start, span_end in spans:
-            data = yf.download(
-                ticker, start=span_start.isoformat(), end=(span_end + timedelta(days=1)).isoformat(),
-                auto_adjust=False, progress=False,
-            )
-            if data is None or data.empty:
-                continue
-            closes = data["Close"]
-            if isinstance(closes, pd.DataFrame):  # yfinance returns a column level per ticker
-                closes = closes.iloc[:, 0]
-            count += store_prices(conn, ticker, closes)
+        if spans:
+            attempted += 1
+        try:
+            for span_start, span_end in spans:
+                data = yf.download(
+                    ticker, start=span_start.isoformat(), end=(span_end + timedelta(days=1)).isoformat(),
+                    auto_adjust=False, progress=False,
+                )
+                if data is None or data.empty:
+                    continue
+                closes = data["Close"]
+                if isinstance(closes, pd.DataFrame):  # yfinance returns a column level per ticker
+                    closes = closes.iloc[:, 0]
+                count += store_prices(conn, ticker, closes)
+        except Exception as exc:  # one unknown / failing ticker must not cost the others their prices
+            failures.append(exc)
         written[ticker] = count
+    if attempted and len(failures) == attempted:
+        raise failures[0]  # nothing could be fetched at all: the network or Yahoo is down
     conn.commit()
     return written
 

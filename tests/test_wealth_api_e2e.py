@@ -16,7 +16,7 @@ import pytest
 from wealth_seed import WEALTH_TABLES, seed, wipe
 
 PORTFOLIO_IDS = ("ibi-spark", "harel-gemel", "shadow-momentum", "shadow-trend")
-EMPTY_SENTENCE = "עוד אין כאן נתונים. מתחילים בייבוא דוח תנועות מ-IBI או ביתרה של קופת הגמל."
+EMPTY_SENTENCE = "עוד אין כאן נתונים. מתחילים בדוח החודשי של IBI או ביתרה של קופת הגמל."
 TABLE_FIELDS = {"name", "net_return", "cagr", "alpha_vs_benchmark", "sharpe", "max_drawdown",
                 "total_fees_ils", "tax_drag_ils"}
 

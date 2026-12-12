@@ -21,7 +21,7 @@ from .config import (
     ProvidentFees,
     TaxModel,
 )
-from .ledger import Txn, cash_txn
+from .ledger import Txn, cash_txn, lot_cost
 from .tax import TaxLots
 
 NO_COSTS = CostModel(0.0, 0.0, 0.0, 0.0, 0.0)
@@ -53,8 +53,8 @@ class PaperAccount:
         for row in ledger.itertuples():
             acct.cash_ils += row.cash_delta_ils
             if row.action == "BUY":
-                acct.lots.buy(row.asset_ticker, row.currency, row.quantity,
-                              row.notional_ils + row.commission_ils, row.timestamp, row.fx_rate_usd_ils)
+                acct.lots.buy(row.asset_ticker, row.currency, row.quantity, lot_cost(row), row.timestamp,
+                              row.fx_rate_usd_ils)
                 acct.positions[row.asset_ticker] = acct.positions.get(row.asset_ticker, 0.0) + row.quantity
                 acct.currencies[row.asset_ticker] = row.currency
             elif row.action == "SELL":

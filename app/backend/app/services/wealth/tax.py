@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .config import TAXABLE, TaxModel
+from .ledger import lot_cost
 
 _EPS = 1e-9
 
@@ -127,8 +128,8 @@ def unrealized_liability(ledger: pd.DataFrame, prices: pd.DataFrame, fx: pd.Seri
     for i, day in enumerate(days):
         for row in grouped[day].itertuples():
             if row.action == "BUY":
-                book.buy(row.asset_ticker, row.currency, row.quantity,
-                         row.notional_ils + row.commission_ils, row.timestamp, row.fx_rate_usd_ils)
+                book.buy(row.asset_ticker, row.currency, row.quantity, lot_cost(row), row.timestamp,
+                         row.fx_rate_usd_ils)
             else:
                 book.sell(row.asset_ticker, row.quantity, row.notional_ils - row.commission_ils,
                           row.timestamp, row.fx_rate_usd_ils)

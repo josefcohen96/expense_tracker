@@ -34,6 +34,8 @@ _NOTHING_IMPORTED = "שום דבר לא יובא. יש לתקן את השורו�
 _NOT_LOGGED_IN = "נדרשת התחברות"
 _FORBIDDEN = "אין לך הרשאה לפעולה הזו"
 _BAD_TOKEN = "אסימון לא תקין"
+_NOT_A_STATEMENT = "לא זיהיתי דוח חודשי של IBI בקובץ"
+_UNREADABLE_PDF = "לא הצלחתי לקרוא את קובץ ה-PDF"
 _NO_FX_FOR_FILE = "לא הצלחתי להביא שער דולר לתאריכי הקובץ. נסו שוב מאוחר יותר."
 
 
@@ -202,6 +204,35 @@ async def api_wealth_import_ibi(file: UploadFile = File(...), portfolio_id: str 
     result = _guard(importers.import_ibi, conn, content, filename, portfolio_id,
                     IBI_PORTFOLIO_NAME, mapping=columns)
     return _import_response(result)
+
+
+@router.post("/import/ibi-statement")
+async def api_wealth_import_ibi_statement(file: UploadFile = File(...), portfolio_id: str = Form("ibi-spark"),
+                                          conn: sqlite3.Connection = Depends(get_db_conn)) -> dict:
+    """IBI's monthly PDF statement: opens the portfolio, or brings it up to the statement date.
+
+    The portfolio ends up worth the statement's total on its date; what the movement
+    lines cannot explain is closed with estimated rows (listed in `estimated`).
+    """
+    from ..services.wealth import statement
+
+    content = await file.read()
+    try:
+        lines = statement.extract_lines(content)
+    except ValueError as exc:
+        raise HTTPException(422, _UNREADABLE_PDF) from exc
+    try:
+        parsed = statement.parse_statement(lines)
+    except statement.StatementError as exc:
+        raise HTTPException(422, _NOT_A_STATEMENT) from exc
+    try:
+        return statement.import_statement(conn, parsed, portfolio_id, IBI_PORTFOLIO_NAME)
+    except statement.AlreadyImported as exc:
+        raise HTTPException(422, f"הדוח של {exc.date.strftime('%d/%m/%Y')} כבר נקלט") from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except RuntimeError as exc:  # the books did not close on the statement's total: nothing was written
+        raise HTTPException(500, f"הדוח לא התאזן, לא נשמר דבר. {exc}") from exc
 
 
 @router.post("/import/provident")

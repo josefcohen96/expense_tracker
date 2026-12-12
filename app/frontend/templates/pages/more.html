@@ -60,6 +60,16 @@
 
     <h2 class="more-label">נתונים</h2>
     <div class="space-y-2">
+        {% if show_shortcut %}
+        <a href="/more/shortcut" class="more-row">
+            <span class="more-icon">⚡</span>
+            <span class="flex-1 min-w-0">
+                <span class="block font-medium text-gray-800">הוצאה בלי לפתוח</span>
+                <span class="block text-xs text-gray-500">קיצור באייפון: סכום, קטגוריה, נשמר</span>
+            </span>
+            <i class="fas fa-chevron-left text-gray-300 text-xs"></i>
+        </a>
+        {% endif %}
         <a href="/workouts/admin" class="more-row">
             <span class="more-icon">🏋️</span>
             <span class="flex-1 min-w-0">

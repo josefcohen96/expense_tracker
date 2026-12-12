@@ -9,6 +9,8 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from .logging_service import install_access_log_filter
+
 
 def setup_production_logging(log_dir: Path) -> None:
     """
@@ -87,7 +89,8 @@ def setup_production_logging(log_dir: Path) -> None:
         uv_logger.setLevel(logging.INFO)
         uv_logger.addHandler(server_handler)
         uv_logger.addHandler(error_handler)
-    
+    install_access_log_filter()
+
     # Log startup message
     startup_logger = logging.getLogger("app.startup")
     startup_logger.info("Production logging configured successfully")

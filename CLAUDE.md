@@ -57,10 +57,11 @@ expense_tracker/
 │   │   │   │   ├── workouts.py      # Workouts admin CRUD (sessions + imported stations)
 │   │   │   │   ├── push.py          # קריאה לזירה: Web Push subscribe/unsubscribe/test
 │   │   │   │   ├── wealth.py        # נטו: /api/wealth (Yosef only; /shadow/* also take the WEALTH_API_TOKEN bearer)
+│   │   │   │   ├── shortcut.py      # בלי לפתוח: /api/shortcut (iPhone Shortcut, token in the path) + rotate
 │   │   │   │   └── today.py         # /api/today aggregate + /api/quick-add/options
 │   │   │   ├── routes/              # HTML page routes (Jinja2 rendering)
 │   │   │   │   ├── auth.py          # /login, /logout + the login rate limit
-│   │   │   │   ├── home.py          # / (היום), /more, /sw.js
+│   │   │   │   ├── home.py          # / (היום), /more, /more/shortcut, /sw.js
 │   │   │   │   ├── finances.py      # /finances/* pages + recurrence inline forms
 │   │   │   │   ├── wedding.py       # /wedding/* pages + public /invite RSVP pages
 │   │   │   │   ├── partials.py      # HTMX-style partial HTML fragments
@@ -78,6 +79,8 @@ expense_tracker/
 │   │   │       ├── cache_service.py      # In-memory stats cache
 │   │   │       ├── hebrew_dates.py       # Hebrew relative-date labels (באיחור ביומיים, בעוד 4 ימים)
 │   │   │       ├── people.py             # Household users (Yosef/Karina) with display names + colors
+│   │   │       ├── quick_add.py          # Categories/accounts in the person's own order (quick-add sheet + shortcut)
+│   │   │       ├── shortcut_link.py      # The shortcut's personal link: derive / verify / rotate / restore the token
 │   │   │       ├── today.py              # היום queue: urgent tasks across modules + month totals
 │   │   │       ├── wedding_plan.py       # Countdown, date-anchored milestones, headcount, committed money
 │   │   │       ├── cron_service.py       # APScheduler background jobs
@@ -140,6 +143,13 @@ expense_tracker/
 - Statistics with charts (Chart.js: donut and monthly bar)
 - Recurring (subscription) expense management
 - Excel export and ZIP database backups
+- בלי לפתוח (`/more/shortcut`, Yosef and Karina only): an iPhone Shortcut adds an expense without opening the app.
+  Each person gets two personal links, `/api/shortcut/{token}/categories` (JSON list of `"{emoji} {name}"` in the
+  quick-add order, no income) and `/api/shortcut/{token}/expense` (POST `amount`, `category?`, `note?`; dated today,
+  payer = the link's owner, account = their default). Both are `@public`; the token in the path is the login and every
+  answer, errors included, is plain Hebrew text for the phone's notification. The token is derived, never stored:
+  `URLSafeSerializer(SESSION_SECRET_KEY, salt="shortcut-link")` over `{"u", "v"}`; `POST /api/shortcut/rotate` bumps
+  `v` (old links die at once) and `{"restore": n}` undoes that once. A `uvicorn.access` filter masks the token in logs.
 
 ### 2. Wedding Module
 A full second sub-app inside the same codebase:
@@ -241,7 +251,7 @@ All tables in a single SQLite file at `app/backend/data/budget.db`. Connection u
 - `transactions` — `id, date, amount, category_id (FK), user_id (FK), account_id (FK nullable), notes, tags, recurrence_id (FK nullable), period_key`. UNIQUE on `(recurrence_id, period_key)` for idempotency.
 - `recurrences` — `id, name, amount, category_id (FK), user_id (FK), frequency (monthly/weekly/yearly), day_of_month, weekday, next_charge_date, active (bool), account_id (nullable FK)`.
 - `recurrence_skips` — `(recurrence_id, period_key)` PK. Tracks skipped occurrences.
-- `system_settings` — `key (PK), value, updated_at`. Key/value metadata store.
+- `system_settings` — `key (PK), value, updated_at`. Key/value metadata store. `shortcut_link_version:<USERNAME>` = the version of that person's shortcut link (absent = 1).
 
 **Wedding tables:**
 - `wedding_vendors`, `vendor_quote_items`, `vendor_files`
@@ -332,6 +342,7 @@ Lives in `recurrence.py`. Uses a **catch-up / materialization** model — not re
 | `push_api` | `/api/workouts/push` | `GET /key`, `POST`/`DELETE /subscribe`, `POST /test` (arena Web Push) |
 | `debug_logs_router` | (no prefix) | Debug log viewer |
 | `today_api` | `/api` | `GET /today` (היום aggregate), `GET /quick-add/options` |
+| `shortcut_api` | `/api/shortcut` | `GET /{token}/categories`, `POST /{token}/expense` (`@public`, token = login, plain-text answers); `POST /rotate` (session, household only) |
 | `wealth_router` | (no prefix) | `GET /wealth` (נטו page shell) |
 | `wealth_api` | `/api/wealth` | `GET /portfolios`, `/timeseries`, `/leaderboard` (`mode`, `currency`, `start`, `end`), `/portfolios/{id}/holdings`, `/portfolios/{id}/transactions`; `DELETE /portfolios/{id}`; `POST /market/refresh`, `/import/ibi`, `/import/ibi-statement` (monthly PDFs, one or many, any date), `/import/provident`, `/provident/entry`, `/shadow/portfolios`, `/shadow/orders`, `/shadow/target-weights` (the last three also by bearer token) |
 

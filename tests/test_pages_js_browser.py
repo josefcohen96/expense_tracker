@@ -38,6 +38,7 @@ PAGES = [
     ("/wedding/budget", "#add-item-modal"),
     ("/wedding/ideas", "#idea-modal"),
     ("/renovation/journal", "#journal-modal"),
+    ("/more/shortcut", "[data-shortcut-rotate]"),
 ]
 
 # Console errors a page already logs on main, as (path, substring). Empty: none found.

@@ -1,0 +1,143 @@
+{% extends "layout/base.html" %}
+
+{% block title %}נטו - המנביטים{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="/static/css/wealth.css?v=20261212">
+{% endblock %}
+
+{% block body_class %}has-section-header{% endblock %}
+
+{#- A segmented control: role=radiogroup of role=radio buttons. options: (value, label[, title]) -#}
+{% macro segmented(name, label, options) -%}
+<div class="wl-seg" role="radiogroup" aria-label="{{ label }}" data-control="{{ name }}">
+    {% for opt in options %}
+    <button type="button" role="radio" aria-checked="false" tabindex="-1" data-value="{{ opt[0] }}"{% if opt|length > 2 %} title="{{ opt[2] }}"{% endif %}>{{ opt[1] }}</button>
+    {% endfor %}
+</div>
+{%- endmacro %}
+
+{% block content %}
+{% from "layout/_mobile_nav.html" import section_header %}
+{#- The section header sits inside the dark root so its spacer is dark too (no light strip on mobile). -#}
+<div class="wealth" id="wealth-root" dir="rtl" data-empty="{{ 'false' if has_portfolios else 'true' }}">
+{{ section_header('נטו', back='/more') }}
+
+    <div class="wl-bar" data-when="data">
+        <div class="wl-bar-inner">
+            <span class="wl-label" id="wl-currency-label">מטבע</span>
+            {{ segmented('currency', 'מטבע', [('ILS', '₪ שקל'), ('USD', '$ דולר')]) }}
+            <span class="wl-label">מצב אמת</span>
+            {{ segmented('mode', 'מצב אמת', [
+                ('GROSS', 'ברוטו', 'כאילו לא שולמו עמלות ומס'),
+                ('NET_FEES', 'אחרי עמלות', 'אחרי עמלות ברוקר, המרת מטבע, החלקה ודמי ניהול'),
+                ('NET_TAX', 'אחרי עמלות ומס', 'גם אחרי המס ששולם והמס שהיה משולם במכירה היום'),
+            ]) }}
+            <span class="wl-label">טווח</span>
+            {{ segmented('range', 'טווח', [
+                ('M1', 'חודש'), ('M3', '3 חודשים'), ('YTD', 'מתחילת השנה'), ('Y1', 'שנה'),
+                ('Y3', '3 שנים'), ('ALL', 'הכול'), ('CUSTOM', 'טווח'),
+            ]) }}
+            <span class="wl-dates" data-custom-dates hidden>
+                <label>מ־ <input type="date" data-date="from" dir="ltr"></label>
+                <label>עד <input type="date" data-date="to" dir="ltr"></label>
+            </span>
+        </div>
+    </div>
+
+    <main class="wl-main">
+        <h1 class="wl-title">נטו</h1>
+        <p class="wl-empty" data-when="empty">עוד אין כאן נתונים. מתחילים בייבוא דוח תנועות מ-IBI או ביתרה של קופת הגמל.</p>
+
+        <div class="wl-error" role="alert" data-error hidden></div>
+        <div class="wl-notices" data-notices></div>
+        <p class="wl-loading" data-loading hidden>טוען…</p>
+        <p class="wl-muted wl-nodata" data-nodata hidden>אין לאף תיק נתונים בטווח הזה. נסו טווח ארוך יותר.</p>
+
+        <div data-when="data" data-blocks>
+            <!-- 2. The truth strip -->
+            <section class="wl-panel wl-strip" aria-label="שווי כולל, מברוטו לנטו" data-strip></section>
+
+            <!-- 3. The chart -->
+            <section class="wl-panel wl-chart-panel" aria-labelledby="wl-chart-title">
+                <div class="wl-panel-head">
+                    <h2 id="wl-chart-title">צמיחה מתחילת התקופה</h2>
+                    <span class="wl-num wl-muted" dir="ltr" data-chart-date></span>
+                    <div class="wl-push">
+                        {{ segmented('metric', 'התרשים מציג', [('pct', '% צמיחה'), ('value', 'שווי')]) }}
+                    </div>
+                </div>
+                <div class="wl-pills" role="group" aria-label="קווים בתרשים" data-pills></div>
+                <div class="wl-chart" dir="ltr"><canvas id="wealth-chart" aria-label="צמיחה של כל תיק לאורך התקופה" role="img"></canvas></div>
+            </section>
+
+            <!-- 4. The table -->
+            <section class="wl-panel" aria-labelledby="wl-table-title">
+                <h2 class="wl-panel-title" id="wl-table-title">סיכון ועלות, זה מול זה</h2>
+                <div class="wl-scroll">
+                    <table class="wl-table wl-board" data-board></table>
+                </div>
+            </section>
+
+            <div class="wl-pair">
+                <!-- 5. Inside a portfolio -->
+                <section class="wl-panel" aria-labelledby="wl-dive-title" id="wl-dive">
+                    <div class="wl-panel-head">
+                        <h2 id="wl-dive-title">בתוך התיק</h2>
+                        <div class="wl-tabs" role="tablist" aria-label="תיק" data-tabs></div>
+                    </div>
+                    <div class="wl-dive" data-dive></div>
+                </section>
+
+                <!-- 6. What-if -->
+                <section class="wl-panel" aria-labelledby="wl-whatif-title">
+                    <div class="wl-panel-head">
+                        <h2 id="wl-whatif-title">ומה אם הכסף היה במקום אחר?</h2>
+                        <button type="button" class="wl-link wl-push" data-whatif-reset>חזרה לחלוקה של היום</button>
+                    </div>
+                    <p class="wl-muted wl-lede">מזיזים הון בין קופת הגמל, התיק העצמאי ותיקי הנייר. החלוקה מאוזנת מדי יום, בטווח ובמצב האמת שנבחרו.</p>
+                    <div class="wl-whatif" data-whatif></div>
+                </section>
+            </div>
+        </div>
+
+        <!-- 7. Adding data -->
+        <section class="wl-panel wl-add" aria-labelledby="wl-add-title">
+            <h2 class="wl-panel-title" id="wl-add-title">הוספת נתונים</h2>
+            <div class="wl-add-row">
+                <button type="button" class="wl-btn" data-add="ibi">ייבוא מ-IBI</button>
+                <button type="button" class="wl-btn" data-add="provident" aria-expanded="false" aria-controls="wl-form-provident">דוח קופת גמל</button>
+                <button type="button" class="wl-btn" data-add="shadow" aria-expanded="false" aria-controls="wl-form-shadow">תיק נייר חדש</button>
+                <button type="button" class="wl-btn wl-btn-quiet" data-refresh>רענון שערים</button>
+            </div>
+            <input type="file" accept=".csv,.xlsx,.xls,text/csv" data-file="ibi" hidden>
+            <ul class="wl-errors" data-ibi-errors hidden></ul>
+
+            <form class="wl-form" id="wl-form-provident" data-form="provident" hidden>
+                <label>תאריך <input type="date" name="date" required dir="ltr"></label>
+                <label>יתרה (₪) <input type="number" name="balance" min="0.01" step="0.01" required inputmode="decimal" dir="ltr"></label>
+                <label>הפקדה (₪) <input type="number" name="deposit" min="0" step="0.01" inputmode="decimal" dir="ltr" placeholder="לא חובה"></label>
+                <label>דמי ניהול (₪) <input type="number" name="management_fee" min="0" step="0.01" inputmode="decimal" dir="ltr" placeholder="לא חובה"></label>
+                <div class="wl-form-actions">
+                    <button type="submit" class="wl-btn wl-btn-gold">שמירת הדוח</button>
+                    <button type="button" class="wl-link" data-file-open="provident">או קובץ דוחות (CSV / JSON)</button>
+                    <input type="file" accept=".csv,.json,application/json,text/csv" data-file="provident" hidden>
+                </div>
+                <p class="wl-form-error" data-form-error hidden></p>
+            </form>
+
+            <form class="wl-form" id="wl-form-shadow" data-form="shadow" hidden>
+                <label>שם <input type="text" name="name" required maxlength="80"></label>
+                <label>הפקדה ראשונית (₪) <input type="number" name="initial_deposit_ils" min="0" step="1" inputmode="decimal" dir="ltr" value="100000"></label>
+                <div class="wl-form-actions">
+                    <button type="submit" class="wl-btn wl-btn-gold">יצירת התיק</button>
+                </div>
+                <p class="wl-form-error" data-form-error hidden></p>
+            </form>
+        </section>
+    </main>
+</div>
+<script type="application/json" id="wealth-data">{{ client_data|tojson }}</script>
+<script src="/static/js/vendor/chart.umd.min.js"></script>
+<script src="/static/js/pages/wealth-terminal.js?v=20261212"></script>
+{% endblock %}

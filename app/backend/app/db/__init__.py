@@ -9,7 +9,7 @@ import sqlite3
 from collections.abc import Generator
 from pathlib import Path
 
-from . import finance, renovation, wedding, workouts
+from . import finance, renovation, wealth, wedding, workouts
 
 # מיקום ברירת מחדל של מסד הנתונים (תעדכן אם שינית את השם/נתיב)
 # ניתן לעקוף באמצעות משתנה סביבה BUDGET_DB_PATH כדי להריץ בדיקות על עותק זמני ובטוח
@@ -71,6 +71,9 @@ def _reset_database_if_requested() -> None:
     try:
         cur.execute("PRAGMA foreign_keys = OFF;")
         for tbl in [
+            "wealth_transactions",
+            "wealth_portfolios",
+            "wealth_prices",
             "transactions",
             "recurrence_skips",
             "recurrences",
@@ -91,7 +94,7 @@ def _reset_database_if_requested() -> None:
 def initialise_database() -> None:
     """Create database tables if they don't exist."""
     conn = get_connection()
-    for module in (finance, wedding, renovation, workouts):
+    for module in (finance, wedding, renovation, workouts, wealth):
         module.ensure_schema(conn)
     conn.commit()
     conn.close()

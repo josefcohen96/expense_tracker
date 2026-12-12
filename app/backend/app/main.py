@@ -149,6 +149,7 @@ from .api.spanish import router as spanish_api
 from .api.statistics import router as statistics_api
 from .api.today import router as today_api
 from .api.transactions import router as transactions_api
+from .api.wealth import router as wealth_api
 from .api.wedding import router as wedding_api
 from .api.workouts import router as workouts_api
 from .auth import build_public_route_matchers, public
@@ -160,6 +161,7 @@ from .routes.finances import router as finances_router
 from .routes.home import router as home_router
 from .routes.partials import router as partials_router
 from .routes.renovation import router as renovation_router
+from .routes.wealth import router as wealth_router
 from .routes.wedding import router as wedding_router
 from .routes.workouts import router as workouts_router
 from .services.auth_middleware import AuthMiddleware
@@ -173,6 +175,7 @@ app.include_router(partials_router)
 app.include_router(debug_logs_router)
 app.include_router(workouts_router)
 app.include_router(renovation_router)
+app.include_router(wealth_router)
 app.include_router(transactions_api)
 app.include_router(recurrences_api)
 app.include_router(system_api)
@@ -184,6 +187,7 @@ app.include_router(workouts_api)
 app.include_router(push_api)
 app.include_router(spanish_api)
 app.include_router(today_api)
+app.include_router(wealth_api)
 
 
 # Build public route matchers from routes decorated with @public

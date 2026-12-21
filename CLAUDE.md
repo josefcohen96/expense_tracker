@@ -77,6 +77,7 @@ expense_tracker/
 │   │   │       ├── auth_middleware.py     # AuthMiddleware class
 │   │   │       ├── backup_service.py     # ZIP/Excel backup implementation
 │   │   │       ├── cache_service.py      # In-memory stats cache
+│   │   │       ├── fixed_income.py       # הכנסות קבועות: create from a past date, raise, stop/resume, delete
 │   │   │       ├── hebrew_dates.py       # Hebrew relative-date labels (באיחור ביומיים, בעוד 4 ימים)
 │   │   │       ├── people.py             # Household users (Yosef/Karina) with display names + colors
 │   │   │       ├── quick_add.py          # Categories/accounts in the person's own order (quick-add sheet + shortcut)
@@ -142,6 +143,11 @@ expense_tracker/
 - Monthly budget view with category drilldowns
 - Statistics with charts (Chart.js: donut and monthly bar)
 - Recurring (subscription) expense management
+- הכנסות קבועות (`/finances/income`, `services/fixed_income.py`): the income form with a frequency saves a `recurrences`
+  row in an income category, starting on any date; past periods are booked at once. Periods that already have a
+  hand-typed income (same person + category; same month, or same day for weekly) are skipped unless unticked. A raise
+  applies from a date (hand-corrected rows keep their amount), stop/resume never fills the gap, delete also removes
+  what was booked. The recurring *expense* pages and totals leave these rules out (`fixed_income.IS_EXPENSE_SQL`).
 - Excel export and ZIP database backups
 - בלי לפתוח (`/more/shortcut`, Yosef and Karina only): an iPhone Shortcut adds an expense without opening the app.
   Each person gets two personal links, `/api/shortcut/{token}/categories` (JSON list of `"{emoji} {name}"` in the
@@ -314,7 +320,7 @@ Lives in `recurrence.py`. Uses a **catch-up / materialization** model — not re
 - Each insert is idempotent via `UNIQUE(recurrence_id, period_key)` constraint
 - Checks `recurrence_skips` before inserting
 - Advances `next_charge_date` by one interval after each insert
-- Amounts are stored as negative (`-abs(amount)`) to mark them as expenses
+- Amounts are stored as negative (`-abs(amount)`), except in an income category: positive, with the rule's name as `notes`
 - Frequency advances: monthly = +1 month preserving day (clamped to last day); weekly = +7 days; yearly = +1 year
 
 **Triggered by:**
@@ -332,7 +338,7 @@ Lives in `recurrence.py`. Uses a **catch-up / materialization** model — not re
 | `pages_router` | (no prefix) | HTML page views (Jinja2) |
 | `partials_router` | `/partials` | Partial HTML fragments |
 | `transactions_api` | `/api/transactions` | CRUD + Excel export |
-| `recurrences_api` | `/api/recurrences` | CRUD + apply-once |
+| `recurrences_api` | `/api/recurrences` | CRUD + apply-once, `GET /income-preview` |
 | `system_api` | `/api/system` | `POST /apply-recurring` |
 | `statistics_api` | `/api/statistics` | Aggregated stats + cache clear |
 | `backup_api` | `/api/backup` | ZIP + Excel backups |

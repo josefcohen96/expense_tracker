@@ -3,7 +3,12 @@
 
 {% block finances_content %}
 
+{% if notice %}
+<div role="status" class="mb-4 p-4 rounded-lg {{ 'bg-green-100 text-green-800' if notice.ok else 'bg-red-100 text-red-800' }}">{{ notice.text }}</div>
+{% endif %}
+
 {% include 'partials/income/form.html' %}
+{% include 'partials/income/fixed.html' %}
 
 <div class="card animate-sequence" id="income-table">
   <div class="card-header">
@@ -68,6 +73,7 @@
   {% endif %}
 </div>
 
+<script src="/static/js/pages/finances-income.js?v=20261221"></script>
 <script>
 function changePerPage(perPage) {
   const url = new URL(window.location);

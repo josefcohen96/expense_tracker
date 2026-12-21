@@ -197,7 +197,7 @@ def classify(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
             "id": r["id"],
             "date": r["date"],
             "abs": round(abs(float(r["amount"] or 0)), 2),
-            "recurring": r["recurrence_id"] is not None,
+            "recurring": r["recurrence_id"] is not None and float(r["amount"] or 0) < 0,
         }
         for r in conn.execute(
             "SELECT id, date, amount, recurrence_id FROM transactions "

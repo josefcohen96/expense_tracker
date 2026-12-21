@@ -1,0 +1,54 @@
+{% if fixed_incomes %}
+<div class="bg-white p-6 rounded-lg shadow mb-8" id="fixed-incomes">
+  <h2 class="text-xl font-semibold mb-2">הכנסות קבועות</h2>
+  <ul>
+    {% for r in fixed_incomes %}
+    <li class="py-4 {% if not loop.first %}border-t border-gray-200{% endif %}">
+      <div class="flex justify-between items-start gap-3">
+        <div class="min-w-0">
+          <div class="font-semibold text-gray-900">{{ r.name }}</div>
+          <div class="text-sm text-gray-600">
+            {{ r.user_name }} · {{ r.frequency_label }}{% if r.first_date %} · <span class="whitespace-nowrap">מאז {{ r.first_date }}</span>{% endif %}
+          </div>
+          <div class="text-sm text-gray-600">
+            {% if r.active %}הבאה: {{ r.next_charge_date }}{% else %}נעצרה{% endif %}
+          </div>
+        </div>
+        <span class="font-bold text-lg {{ 'text-green-600' if r.active else 'text-gray-500' }}" dir="ltr">₪{{ "{:,.2f}".format(r.amount) }}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 mt-3">
+        {% if r.active %}
+        <button type="button" class="btn btn-outline btn-sm min-h-[44px]" data-raise="{{ r.id }}" aria-expanded="false">עדכון סכום</button>
+        {% endif %}
+        <form method="post" action="/income/fixed/{{ r.id }}/{{ 'stop' if r.active else 'resume' }}">
+          <button type="submit" class="btn btn-outline btn-sm min-h-[44px]">{{ 'עצירה' if r.active else 'הפעלה מחדש' }}</button>
+        </form>
+        <form method="post" action="/income/fixed/{{ r.id }}/delete"
+          data-confirm="למחוק את ההכנסה הקבועה, כולל {{ 'הכנסה אחת שנרשמה' if r.booked == 1 else r.booked ~ ' הכנסות שנרשמו' }} ממנה? כדי לשמור את העבר, בחרו עצירה.">
+          <button type="submit" class="btn btn-danger btn-sm min-h-[44px]">מחיקה</button>
+        </form>
+      </div>
+      {% if r.active %}
+      <form method="post" action="/income/fixed/{{ r.id }}/amount" id="raise-{{ r.id }}" hidden
+        class="mt-3">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-sm font-medium mb-1" for="raise-amount-{{ r.id }}">סכום חדש</label>
+            <input type="number" inputmode="decimal" step="0.01" min="0.01" name="amount" required id="raise-amount-{{ r.id }}"
+              class="w-full border border-gray-300 rounded px-3 py-2">
+          </div>
+          <div>
+            <label class="block text-sm font-medium mb-1" for="raise-since-{{ r.id }}">החל מתאריך</label>
+            <input type="date" name="since" required value="{{ r.next_charge_date }}" max="{{ r.next_charge_date }}"
+              id="raise-since-{{ r.id }}" class="w-full border border-gray-300 rounded px-3 py-2">
+          </div>
+        </div>
+        <p class="text-sm text-gray-600 mt-2">הכנסות שכבר נרשמו מהתאריך הזה יתעדכנו. סכומים שתיקנתם ידנית יישארו.</p>
+        <button type="submit" class="btn btn-success btn-sm min-h-[44px] w-full md:w-auto mt-2">שמירת הסכום</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}

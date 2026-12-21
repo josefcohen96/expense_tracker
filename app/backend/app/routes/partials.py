@@ -168,7 +168,7 @@ async def update_income_row(
 
         db_conn.execute(
             "UPDATE transactions SET date=?, amount=?, category_id=?, user_id=?, account_id=?, notes=?, tags=? "
-            "WHERE id=? AND recurrence_id IS NULL",
+            "WHERE id=? AND amount > 0",
             (date, amount_val, category_int, user_int, account_int, notes, tags, tx_id),
         )
         db_conn.commit()
@@ -189,7 +189,14 @@ async def delete_income_row(
     tx_id: int,
     db_conn: sqlite3.Connection = Depends(get_db_conn),
 ) -> HTMLResponse:
-    db_conn.execute("DELETE FROM transactions WHERE id = ? AND recurrence_id IS NULL", (tx_id,))
+    # A fixed income's period is remembered as skipped, so the engine never books it again
+    db_conn.execute(
+        "INSERT OR IGNORE INTO recurrence_skips (recurrence_id, period_key) "
+        "SELECT recurrence_id, period_key FROM transactions "
+        "WHERE id = ? AND amount > 0 AND recurrence_id IS NOT NULL AND period_key IS NOT NULL",
+        (tx_id,),
+    )
+    db_conn.execute("DELETE FROM transactions WHERE id = ? AND amount > 0", (tx_id,))
     db_conn.commit()
     # מחזירים מחרוזת ריקה; HTMX יעשה swap=outerHTML => ימחק את השורה
     return HTMLResponse(content="")
@@ -198,13 +205,13 @@ async def delete_income_row(
 def _fetch_income_row(db_conn: sqlite3.Connection, tx_id: int):
     """Fetch income transaction row (positive amounts only)"""
     tx = db_conn.execute(
-        "SELECT t.id, t.date, t.amount, t.category_id, t.user_id, t.account_id, t.notes, t.tags, "
+        "SELECT t.id, t.date, t.amount, t.category_id, t.user_id, t.account_id, t.notes, t.tags, t.recurrence_id, "
         "c.name AS category_name, u.name AS user_name, a.name AS account_name "
         "FROM transactions t "
         "JOIN categories c ON t.category_id = c.id "
         "JOIN users u ON t.user_id = u.id "
         "LEFT JOIN accounts a ON t.account_id = a.id "
-        "WHERE t.id = ? AND t.recurrence_id IS NULL AND t.amount > 0", (tx_id,)
+        "WHERE t.id = ? AND t.amount > 0", (tx_id,)
     ).fetchone()
     if not tx:
         raise HTTPException(status_code=404, detail="Income transaction not found")

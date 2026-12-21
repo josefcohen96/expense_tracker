@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from .. import recurrence, schemas
 from ..db import get_db_conn
 from ..recurrence import _clamp_day
+from ..services import fixed_income
+from .transactions import _is_income_category
 
 router = APIRouter(prefix="/api/recurrences", tags=["recurrences"])
 system_router = APIRouter(prefix="/api/system", tags=["system"])
@@ -49,6 +51,11 @@ def _next_charge_date_for_frequency(
     return (today + timedelta(days=1)).isoformat()
 
 
+def _signed_amount(db_conn: sqlite3.Connection, rec: dict) -> float:
+    is_income = _is_income_category(db_conn, rec["category_id"])
+    return abs(rec["amount"]) if is_income else -abs(rec["amount"])
+
+
 @router.get("", response_model=list[schemas.Recurrence])
 async def api_get_recurrences(
     db_conn: sqlite3.Connection = Depends(get_db_conn),
@@ -56,6 +63,21 @@ async def api_get_recurrences(
     """Get all recurring transactions."""
     rows = db_conn.execute("SELECT * FROM recurrences").fetchall()
     return [schemas.Recurrence(**dict(row)) for row in rows]
+
+
+@router.get("/income-preview")
+async def api_income_preview(
+    start: date,
+    frequency: str,
+    category_id: int,
+    user_id: int,
+    db_conn: sqlite3.Connection = Depends(get_db_conn),
+) -> JSONResponse:
+    """How many incomes a fixed income starting at `start` would book right now."""
+    try:
+        return JSONResponse(fixed_income.preview(db_conn, start, frequency, category_id, user_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post("", response_model=schemas.Recurrence)
@@ -165,7 +187,7 @@ async def api_apply_recurrence_once(
     rec = dict(row)
 
     due_date = payload.date or date.today().isoformat()
-    amount = payload.amount if payload.amount is not None else -abs(rec["amount"])
+    amount = payload.amount if payload.amount is not None else _signed_amount(db_conn, rec)
 
     cur = db_conn.execute(
         "INSERT INTO transactions (date, amount, category_id, user_id, account_id, notes, tags, recurrence_id, period_key) "

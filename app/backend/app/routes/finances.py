@@ -5,13 +5,15 @@ import calendar
 import logging
 import sqlite3
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .. import db as _db
+from ..api.transactions import _invalidate_stats_cache
 from ..db import get_db_conn
+from ..services import fixed_income
 from ..services import hebrew_dates as hd
 from ..services.people import default_account_id, find_person, household
 from ..templating import templates
@@ -158,7 +160,7 @@ async def finances_dashboard(
     ).fetchall()
 
     # Active recurrences count
-    rec_count_row = db_conn.execute(f"SELECT COUNT(*) AS cnt FROM recurrences WHERE active = 1 AND user_id IN ({user_ids})").fetchone()
+    rec_count_row = db_conn.execute(f"SELECT COUNT(*) AS cnt FROM recurrences r WHERE r.active = 1 AND r.user_id IN ({user_ids}) AND {fixed_income.IS_EXPENSE_SQL}").fetchone()
     recurrences_count = int(rec_count_row["cnt"] if rec_count_row else 0)
 
     # Top expense categories (selected month)
@@ -187,6 +189,7 @@ async def finances_dashboard(
         LEFT JOIN users u ON r.user_id = u.id
         WHERE r.active = 1
           AND r.user_id IN ({user_ids})
+          AND {fixed_income.IS_EXPENSE_SQL}
         """
     ).fetchall()
 
@@ -536,6 +539,30 @@ async def finances_transactions_import(
 # -----------------------------
 # Finances: Income page
 # -----------------------------
+def _income_notice(request: Request) -> dict[str, Any] | None:
+    """The line shown after a fixed-income action (its result travels in the redirect's query)."""
+    q = request.query_params
+    if "error" in q:
+        return {"ok": False, "text": "לא נשמר. בדקו את הסכום ואת התאריך ונסו שוב."}
+
+    def number(key: str) -> int:
+        return int(q[key]) if q.get(key, "").isdecimal() else 0
+
+    if "added" in q:
+        added, skipped = number("added"), number("skipped")
+        text = "ההכנסה הקבועה נשמרה. " + {
+            0: "עוד לא נרשמו הכנסות.", 1: "נרשמה הכנסה אחת."}.get(added, f"נרשמו {added} הכנסות.")
+        if skipped:
+            text += " דילגנו על מועד אחד שכבר רשום." if skipped == 1 else f" דילגנו על {skipped} מועדים שכבר רשומים."
+        return {"ok": True, "text": text}
+    if "changed" in q:
+        changed = number("changed")
+        return {"ok": True, "text": "הסכום עודכן. " + {
+            0: "הוא יחול מהתשלום הבא.", 1: "הכנסה אחת שכבר נרשמה תוקנה."}.get(
+                changed, f"{changed} הכנסות שכבר נרשמו תוקנו.")}
+    return None
+
+
 @router.get("/finances/income", response_class=HTMLResponse)
 async def finances_income(
     request: Request,
@@ -554,7 +581,7 @@ async def finances_income(
         f"""
         SELECT COUNT(*) FROM transactions t
         JOIN categories c ON t.category_id = c.id
-        WHERE t.amount > 0 AND t.recurrence_id IS NULL
+        WHERE t.amount > 0
           AND t.user_id IN ({user_ids})
           AND c.name IN ('משכורת', 'קליניקה')
         """
@@ -564,14 +591,16 @@ async def finances_income(
         SELECT t.id, t.date, t.amount,
                c.id AS category_id, c.name as category,
                u.id AS user_id, u.name as user,
+               c.name AS category_name, u.name AS user_name,
                a.name AS account_name,
                t.notes,
-               t.tags
+               t.tags,
+               t.recurrence_id
         FROM transactions t
         LEFT JOIN categories c ON t.category_id = c.id
         LEFT JOIN users u ON t.user_id = u.id
         LEFT JOIN accounts a ON t.account_id = a.id
-        WHERE t.amount > 0 AND t.recurrence_id IS NULL
+        WHERE t.amount > 0
           AND t.user_id IN ({user_ids})
           AND c.name IN ('משכורת', 'קליניקה')
         ORDER BY t.date DESC, t.id DESC
@@ -605,6 +634,9 @@ async def finances_income(
         {
             "request": request,
             "transactions": rows,
+            "fixed_incomes": fixed_income.list_all(db_conn, user_ids),
+            "frequencies": fixed_income.FREQUENCIES,
+            "notice": _income_notice(request),
             "categories": categories,
             "users": users,
             "accounts": accounts,
@@ -625,6 +657,8 @@ async def create_income_form(
     The income page exposes only income categories; we still force a positive sign.
     """
     form = await request.form()
+    if form.get("frequency"):
+        return _create_fixed_income(form, db_conn)
     try:
         date_val = form.get("date")
         amount_raw = form.get("amount")
@@ -651,6 +685,56 @@ async def create_income_form(
         logger.exception("Failed to create income via form")
     # Redirect back to the income listing
     return RedirectResponse(url="/finances/income", status_code=303)
+
+
+def _income_redirect(query: str = "") -> RedirectResponse:
+    return RedirectResponse(url="/finances/income" + (f"?{query}" if query else ""), status_code=303)
+
+
+def _create_fixed_income(form: Any, db_conn: sqlite3.Connection) -> RedirectResponse:
+    """The same form with a frequency: a salary from a date (past or future) on."""
+    try:
+        result = fixed_income.create(
+            db_conn,
+            name=form.get("notes"),
+            amount=float(form.get("amount") or 0),
+            start=date.fromisoformat(form.get("date") or ""),
+            frequency=form["frequency"],
+            category_id=int(form.get("category_id") or 0),
+            user_id=int(form.get("user_id") or 0),
+            skip_existing=form.get("skip_existing") == "1",
+        )
+    except (ValueError, sqlite3.IntegrityError):
+        logger.exception("Failed to create fixed income")
+        return _income_redirect("error=1")
+    _invalidate_stats_cache()
+    return _income_redirect(f"added={result['added']}&skipped={result['skipped']}")
+
+
+@router.post("/income/fixed/{rec_id}/{action}")
+async def fixed_income_action(
+    request: Request,
+    rec_id: int,
+    action: Literal["amount", "stop", "resume", "delete"],
+    db_conn: sqlite3.Connection = Depends(get_db_conn),
+) -> RedirectResponse:
+    query = ""
+    try:
+        if action == "amount":
+            form = await request.form()
+            changed = fixed_income.change_amount(
+                db_conn, rec_id, float(form.get("amount") or 0), date.fromisoformat(form.get("since") or ""))
+            query = f"changed={changed}"
+        elif action == "delete":
+            fixed_income.delete(db_conn, rec_id)
+        else:
+            fixed_income.set_active(db_conn, rec_id, action == "resume")
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Fixed income not found") from exc
+    except ValueError:
+        query = "error=1"
+    _invalidate_stats_cache()
+    return _income_redirect(query)
 
 # -----------------------------
 # Finances: Recurrences page
@@ -702,6 +786,8 @@ async def finances_recurrences(
 
     # Always scope to the main users
     where_clauses.append(f"r.user_id IN ({user_ids})")
+    # Fixed incomes live on the income page
+    where_clauses.append(fixed_income.IS_EXPENSE_SQL)
 
     where_sql = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
@@ -827,7 +913,7 @@ async def finances_recurrences_active(
         """
     )
 
-    where_clauses: list[str] = ["r.active = 1"]
+    where_clauses: list[str] = ["r.active = 1", fixed_income.IS_EXPENSE_SQL]
     params: list[Any] = []
 
     cat_id_raw = request.query_params.get("category_id")
@@ -1288,6 +1374,7 @@ async def finances_statistics(
         LEFT JOIN users u ON r.user_id = u.id
         WHERE r.active = 1
           AND r.user_id IN ({user_ids})
+          AND {fixed_income.IS_EXPENSE_SQL}
         ORDER BY r.name ASC
         """
     ).fetchall()

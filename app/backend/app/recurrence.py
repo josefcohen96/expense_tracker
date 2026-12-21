@@ -55,7 +55,7 @@ def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 # --------- Core ---------
 
-def _compute_next_charge_date(current_due: date, freq: str, day_of_month: int | None, weekday: int | None) -> date:
+def compute_next_charge_date(current_due: date, freq: str, day_of_month: int | None, weekday: int | None) -> date:
     if freq == "monthly":
         return _add_months_keep_dom(current_due, 1, day_of_month)
     if freq == "weekly":
@@ -76,6 +76,8 @@ def apply_recurring(today: date | None = None) -> int:
     insert a transaction for that date (idempotent via (recurrence_id, period_key)),
     and advance `next_charge_date` by one interval. Repeat until next_charge_date > today.
     """
+    from .api.transactions import INCOME_CATEGORIES  # lazy: the api package imports this module
+
     if today is None:
         today = date.today()
 
@@ -85,7 +87,8 @@ def apply_recurring(today: date | None = None) -> int:
         conn.execute("PRAGMA foreign_keys = ON")
 
         rows = conn.execute(
-            "SELECT * FROM recurrences WHERE active = 1 AND next_charge_date IS NOT NULL"
+            "SELECT r.*, c.name AS category_name FROM recurrences r JOIN categories c ON c.id = r.category_id "
+            "WHERE r.active = 1 AND r.next_charge_date IS NOT NULL"
         ).fetchall()
 
         for row in rows:
@@ -97,6 +100,7 @@ def apply_recurring(today: date | None = None) -> int:
             if not due:
                 continue
 
+            is_income = rec["category_name"] in INCOME_CATEGORIES
             # Loop while overdue (catch up if app was down)
             while due <= today:
                 period_key = due.isoformat()
@@ -118,11 +122,11 @@ def apply_recurring(today: date | None = None) -> int:
                             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (
                                 due.isoformat(),
-                                -abs(rec["amount"]),
+                                abs(rec["amount"]) if is_income else -abs(rec["amount"]),
                                 rec["category_id"],
                                 rec["user_id"],
                                 rec.get("account_id"),
-                                None,
+                                rec["name"] if is_income else None,
                                 None,
                                 rec["id"],
                                 period_key,
@@ -131,7 +135,7 @@ def apply_recurring(today: date | None = None) -> int:
                         count_inserted += 1
 
                 # Advance next charge date by one interval
-                next_due = _compute_next_charge_date(due, rec.get("frequency"), rec.get("day_of_month"), rec.get("weekday"))
+                next_due = compute_next_charge_date(due, rec.get("frequency"), rec.get("day_of_month"), rec.get("weekday"))
                 conn.execute(
                     "UPDATE recurrences SET next_charge_date = ? WHERE id = ?",
                     (next_due.isoformat(), rec["id"]),

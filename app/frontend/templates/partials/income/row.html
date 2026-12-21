@@ -2,7 +2,10 @@
 
 {% if _mode == 'read' %}
 <tr id="txrow-{{ tx['id'] }}">
-  <td data-label="תאריך" class="text-gray-900">{{ tx['date'] }}</td>
+  <td data-label="תאריך" class="text-gray-900">
+    {{ tx['date'] }}
+    {% if tx['recurrence_id'] %}<i class="fas fa-repeat text-gray-400 text-xs" title="הכנסה קבועה" aria-label="הכנסה קבועה"></i>{% endif %}
+  </td>
   <td data-label="סכום">
     <div class="flex items-center">
       <div class="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center mr-3">

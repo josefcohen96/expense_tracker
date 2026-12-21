@@ -171,7 +171,7 @@ def create_backup_file(db_conn: sqlite3.Connection | None = None) -> Path:
                 FROM recurrences r
                 LEFT JOIN categories c ON r.category_id = c.id
                 LEFT JOIN users u ON r.user_id = u.id
-                WHERE r.active = 1
+                WHERE r.active = 1 AND c.name NOT IN ('משכורת', 'קליניקה')
                 ORDER BY r.name ASC
                 """,
             )
@@ -297,7 +297,7 @@ def create_monthly_backup(year: int, month: int, db_conn: sqlite3.Connection | N
             FROM recurrences r
             LEFT JOIN categories c ON r.category_id = c.id
             LEFT JOIN users u ON r.user_id = u.id
-            WHERE r.active = 1
+            WHERE r.active = 1 AND c.name NOT IN ('משכורת', 'קליניקה')
             ORDER BY r.name ASC
             """,
         )

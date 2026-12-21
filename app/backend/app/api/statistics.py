@@ -8,11 +8,13 @@ from datetime import date, datetime
 from typing import Any
 
 from dateutil.relativedelta import relativedelta
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from ..api.transactions import INCOME_CATEGORIES
 from ..db import get_db_conn
+from ..services import flow
 from ..services.cache_service import cache_service
 
 logger = logging.getLogger(__name__)
@@ -698,3 +700,16 @@ def recurrences_monthly_api(db_conn=Depends(get_db_conn)):
         for ym in last_6_months
     ]
     return JSONResponse(result)
+
+
+class GoalUpdate(BaseModel):
+    goal: float
+
+
+@router.put("/goal")
+def set_monthly_goal(update: GoalUpdate, db_conn: sqlite3.Connection = Depends(get_db_conn)):
+    """The household's monthly expense goal (the waterline of /finances/flow)."""
+    try:
+        return JSONResponse({"goal": flow.set_goal(db_conn, update.goal)})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

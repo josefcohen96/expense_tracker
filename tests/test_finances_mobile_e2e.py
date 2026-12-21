@@ -90,7 +90,7 @@ def test_overview_mobile_blocks(app_client, mobile_data):
 
     # Top 3 expense categories, savings/income excluded, wedding always rose
     where = _section(html, "לאן הלך הכסף", "</section>")
-    assert f'href="/finances/statistics?month={SEL}"' in where
+    assert f'href="/finances/flow?month={SEL}"' in where
     names = re.findall(r'class="fx-cat-name">([^<]+)<', where)
     assert names == ["הוצאות בית", "חתונה", "רכב"]
     assert "background:#e11d48" in where

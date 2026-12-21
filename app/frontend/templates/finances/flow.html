@@ -6,7 +6,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>כספים בדפדוף - המנביטים</title>
 {% include "layout/_icons.html" %}
-<link rel="stylesheet" href="/static/css/flow.css?v=20261221">
+<link rel="stylesheet" href="/static/css/quick-add.css?v=20261222">
+<link rel="stylesheet" href="/static/css/flow.css?v=20261222">
 </head>
 <body>
 <main class="app" id="app">
@@ -39,7 +40,9 @@
 
 <nav aria-label="מעבר בין דפים">
 <button id="prev" aria-label="הדף הקודם"><svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m7 3 7 7-7 7"/></svg></button>
-<div><b id="name"></b><span id="dots"></span></div>
+<b id="name" aria-live="polite"></b>
+<a id="mobile-fab" href="/finances/transactions?new=1" aria-label="הוצאה חדשה" aria-haspopup="dialog"><svg width="28" height="28" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M14 4v20M4 14h20"/></svg></a>
+<span id="dots"></span>
 <button id="next" aria-label="הדף הבא"><svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m13 3-7 7 7 7"/></svg></button>
 </nav>
 <a id="close" href="/finances" aria-label="חזרה לכספים"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2 2l12 12M14 2 2 14"/></svg></a>
@@ -48,7 +51,10 @@
 <p id="goalError" role="alert"></p><div><button type="submit">שמירה</button><button type="button" id="goalCancel">ביטול</button></div>
 </form></dialog>
 </main>
+{% set mobile_tab = 'finances' %}
+{% include "layout/_quick_add.html" %}
 <script type="application/json" id="flow-data">{{ data|tojson }}</script>
-<script src="/static/js/pages/finances-flow.js?v=20261221"></script>
+<script src="/static/js/pages/finances-flow.js?v=20261222"></script>
+<script src="/static/js/components/quick-add.js?v=20261222"></script>
 </body>
 </html>

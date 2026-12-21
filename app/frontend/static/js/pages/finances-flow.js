@@ -12,13 +12,16 @@ const CATS=PAGE_DATA.categories.map(x=>({c:x.name,e:x.emoji,bg:x.color,v:x.value
 const PEOPLE=PAGE_DATA.people,SHARE=TOT.map((t,i)=>t?PEOPLE[0].values[i]/t:.5);
 const SOON=PAGE_DATA.upcoming,DUE=PAGE_DATA.due_this_month;
 // Everything is drawn from one number: m, the month, as a fraction while the finger moves.
-let m=PAGE_DATA.start,goalM=m,v=0,drag=false,at=0,drawn=null,energy=0,extra=0;
+// After an expense is added here the page reloads: back to the same place, and the water rises by what was added.
+const BACK=(()=>{try{const b=JSON.parse(sessionStorage.getItem('flow_back'));sessionStorage.removeItem('flow_back');return b&&Date.now()-b.t<20000?b:null}catch{return null}})();
+const backTo=BACK?MONTHS.findIndex(x=>x.key===BACK.month):-1;let lag=BACK?BACK.total-TOT[LAST]:0;
+let m=backTo<0?PAGE_DATA.start:backTo,goalM=m,v=0,drag=false,at=0,drawn=null,energy=0,extra=0;
 const mix=a=>{const x=clamp(m,0,LAST),i=Math.max(0,Math.min(LAST-1,Math.floor(x))),f=x-i;return f?a[i]*(1-f)+a[i+1]*f:a[i]};
 const near=()=>clamp(Math.round(m),0,LAST);
 
 // 1. water against the goal
 const p1=$('p1'),s1=$('sea1');let over=false,level=0,W1=0,H1=0,phase=0;
-const spentNow=()=>mix(TOT)+extra*clamp(m-(LAST-1),0,1);
+const spentNow=()=>mix(TOT)+(extra+lag)*clamp(m-(LAST-1),0,1);
 // A rough daily figure from the goal: what is left after the known charges, over the days left. Past months: the average.
 const LEN=i=>MONTHS[i].days,DAYS_LEFT=LEN(LAST)-PAGE_DATA.today+1,ten=x=>N(Math.round(x/10)*10);
 const perDay=(sp,i)=>{if(i<LAST)return `בערך ${ten(sp/LEN(i))} ליום. היעד הוא בערך ${ten(GOAL/LEN(i))}`;
@@ -129,10 +132,11 @@ const show=i=>{at=i;$('name').textContent=names[i];[...$('dots').children].forEa
 const to=i=>list[clamp(i,0,names.length-1)].scrollIntoView({behavior:calm?'auto':'smooth',inline:'start',block:'nearest'});
 P.addEventListener('scroll',()=>{const i=Math.round(Math.abs(P.scrollLeft)/P.clientWidth);if(i!==at)show(i)});
 $('prev').onclick=()=>to(at-1);$('next').onclick=()=>to(at+1);
-addEventListener('keydown',e=>{if(e.target.matches('input'))return;const k={ArrowLeft:()=>to(at+1),ArrowRight:()=>to(at-1),ArrowUp:()=>go(goalM-1),ArrowDown:()=>go(goalM+1)}[e.key];if(k){e.preventDefault();k()}});
+addEventListener('keydown',e=>{if(e.target.matches('input')||!$('quick-add').hidden||$('goalBox').open)return;const k={ArrowLeft:()=>to(at+1),ArrowRight:()=>to(at-1),ArrowUp:()=>go(goalM-1),ArrowDown:()=>go(goalM+1)}[e.key];if(k){e.preventDefault();k()}});
 
 const tick=()=>{
  if(!drag){v+=(goalM-m)*.075;v*=.76;m+=v;if(Math.abs(goalM-m)<.0008&&Math.abs(v)<.0008){m=goalM;v=0}energy=Math.min(55,energy+Math.abs(v)*9)}else v*=.86;
+ if(lag){lag=Math.abs(lag)<1?0:lag*.95;energy=Math.max(energy,lag?18:0);draw1()}
  energy*=.955;phase+=.045+Math.min(.1,energy*.002);
  if(m!==drawn){drawn=m;busy=160;paint()}
  const pos=Math.abs(P.scrollLeft)/P.clientWidth;
@@ -140,6 +144,10 @@ const tick=()=>{
  hudO+=((drag?1:Math.min(1,Math.abs(v)*14))-hudO)*.2;const y=10+(tk.clientHeight-20)*clamp(m,0,LAST)/(LAST||1);
  hud.style.opacity=hudO;hud.style.transform=`translateY(${y-32}px) scale(${.6+hudO*.4})`;
  requestAnimationFrame(tick)};
-drawGoal();drawWallet();show(0);paint();roG.observe(p1);roB.observe(sea);const roC=new ResizeObserver(()=>{lay();goo()});roC.observe(box);
+document.addEventListener('quick-add:saved',e=>{if(e.detail.kind!=='expense')return;e.preventDefault();
+ try{sessionStorage.setItem('flow_back',JSON.stringify({t:Date.now(),page:at,month:MONTHS[near()].key,total:TOT[LAST]}))}catch{}
+ setTimeout(()=>location.reload(),calm?0:240)});
+if(BACK){if(calm)lag=0;list[clamp(BACK.page,0,names.length-1)].scrollIntoView({inline:'start',block:'nearest'});addEventListener('load',()=>window.AppToast?.('ההוצאה נשמרה'))}
+drawGoal();drawWallet();show(BACK?clamp(BACK.page,0,names.length-1):0);paint();roG.observe(p1);roB.observe(sea);const roC=new ResizeObserver(()=>{lay();goo()});roC.observe(box);
 ready=true;if(!calm)requestAnimationFrame(tick);
 }

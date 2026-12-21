@@ -156,6 +156,7 @@ def build(conn: sqlite3.Connection, today: date | None = None, month: str | None
         "today": today.day,
         "start": index.get(month or "", len(months) - 1),
         "months": [{
+            "key": ym,
             "label": HEBREW_MONTHS[int(ym[5:]) - 1],
             "days": ((date(int(ym[:4]), int(ym[5:]), 1) + timedelta(days=32)).replace(day=1)
                      - timedelta(days=1)).day,

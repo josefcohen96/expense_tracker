@@ -191,5 +191,21 @@ def test_browser_drag_changes_the_month_and_the_goal_is_saved(page, money, db_co
     page.wait_for_function("document.querySelector('#p1 .big').textContent === '₪20,000'")
     assert number.is_visible()
     assert flow.get_goal(db_conn) == 21000
+
+    # The "+" adds an expense without leaving, and comes back to the same page and month
+    page.locator("#next").click()
+    page.wait_for_function("document.getElementById('name').textContent === 'לאן הלך'")
+    page.wait_for_timeout(600)
+    page.get_by_role("link", name="הוצאה חדשה").click()
+    for key in "250":
+        page.locator(f'#quick-add [data-key="{key}"]').click()
+    page.locator("#quick-add .qa-chip", has_text="רכב").click()
+    page.get_by_role("button", name="שמור הוצאה").click()
+    page.wait_for_function("document.querySelector('#bubTitle').textContent.endsWith('₪1,250')")
+    assert page.inner_text("#name") == "לאן הלך"
+    assert page.inner_text("#qa-toast") == "ההוצאה נשמרה"
+    page.locator("#prev").click()
+    page.wait_for_function("document.querySelector('#p1 .big').textContent === '₪19,750'")
+
     assert page.errors == []
     assert page.evaluate("document.documentElement.scrollWidth") == 375

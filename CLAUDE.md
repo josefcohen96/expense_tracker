@@ -78,6 +78,7 @@ expense_tracker/
 │   │   │       ├── backup_service.py     # ZIP/Excel backup implementation
 │   │   │       ├── cache_service.py      # In-memory stats cache
 │   │   │       ├── fixed_income.py       # הכנסות קבועות: create from a past date, raise, stop/resume, delete
+│   │   │       ├── flow.py               # כספים בדפדוף: the /finances/flow payload + the monthly goal
 │   │   │       ├── hebrew_dates.py       # Hebrew relative-date labels (באיחור ביומיים, בעוד 4 ימים)
 │   │   │       ├── people.py             # Household users (Yosef/Karina) with display names + colors
 │   │   │       ├── quick_add.py          # Categories/accounts in the person's own order (quick-add sheet + shortcut)
@@ -148,6 +149,12 @@ expense_tracker/
   hand-typed income (same person + category; same month, or same day for weekly) are skipped unless unticked. A raise
   applies from a date (hand-corrected rows keep their amount), stop/resume never fills the gap, delete also removes
   what was booked. The recurring *expense* pages and totals leave these rules out (`fixed_income.IS_EXPENSE_SQL`).
+- כספים בדפדוף (`/finances/flow`, `services/flow.py`, `static/js/pages/finances-flow.js`, `static/css/flow.css`): the
+  phone's מגמות tab, a standalone full-screen page (no `layout/base.html`, no Tailwind). Sideways (native scroll-snap)
+  changes the page: היעד, לאן הלך, מי שילם, השנה, מה מגיע; dragging up / down changes the month on all of them. Every
+  picture is drawn from one fractional month `m`, so it follows the finger. Up to 12 months ending now, all derived;
+  only the goal is stored (`system_settings.monthly_expense_goal`, default 18,000, `PUT /api/statistics/goal`, edited
+  by tapping the goal line). `/finances/statistics` stays as the detailed page (desktop, and a link from השנה).
 - Excel export and ZIP database backups
 - בלי לפתוח (`/more/shortcut`, Yosef and Karina only): an iPhone Shortcut adds an expense without opening the app.
   Each person gets two personal links, `/api/shortcut/{token}/categories` (JSON list of `"{emoji} {name}"` in the
@@ -257,7 +264,7 @@ All tables in a single SQLite file at `app/backend/data/budget.db`. Connection u
 - `transactions` — `id, date, amount, category_id (FK), user_id (FK), account_id (FK nullable), notes, tags, recurrence_id (FK nullable), period_key`. UNIQUE on `(recurrence_id, period_key)` for idempotency.
 - `recurrences` — `id, name, amount, category_id (FK), user_id (FK), frequency (monthly/weekly/yearly), day_of_month, weekday, next_charge_date, active (bool), account_id (nullable FK)`.
 - `recurrence_skips` — `(recurrence_id, period_key)` PK. Tracks skipped occurrences.
-- `system_settings` — `key (PK), value, updated_at`. Key/value metadata store. `shortcut_link_version:<USERNAME>` = the version of that person's shortcut link (absent = 1).
+- `system_settings` — `key (PK), value, updated_at`. Key/value metadata store. `shortcut_link_version:<USERNAME>` = the version of that person's shortcut link (absent = 1). `monthly_expense_goal` = the goal of /finances/flow (absent = 18000).
 
 **Wedding tables:**
 - `wedding_vendors`, `vendor_quote_items`, `vendor_files`
@@ -340,7 +347,7 @@ Lives in `recurrence.py`. Uses a **catch-up / materialization** model — not re
 | `transactions_api` | `/api/transactions` | CRUD + Excel export |
 | `recurrences_api` | `/api/recurrences` | CRUD + apply-once, `GET /income-preview` |
 | `system_api` | `/api/system` | `POST /apply-recurring` |
-| `statistics_api` | `/api/statistics` | Aggregated stats + cache clear |
+| `statistics_api` | `/api/statistics` | Aggregated stats + cache clear, `PUT /goal` (monthly expense goal) |
 | `backup_api` | `/api/backup` | ZIP + Excel backups |
 | `wedding_api` | `/api/wedding` | Full wedding module CRUD |
 | `workouts_router` | (no prefix) | Workouts page, admin page + data |

@@ -1,0 +1,54 @@
+{# כספים בדפדוף: full screen on the phone, so it does not extend the app layout (and needs no Tailwind). #}
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>כספים בדפדוף - המנביטים</title>
+{% include "layout/_icons.html" %}
+<link rel="stylesheet" href="/static/css/flow.css?v=20261221">
+</head>
+<body>
+<main class="app" id="app">
+<div class="pages" id="pages" tabindex="0" aria-label="דפי הכספים. חצים לצדדים מחליפים דף, חצים למעלה ולמטה מחליפים חודש">
+
+<section class="page goal" id="p1" aria-label="היעד">
+<div class="lay"><div data-t></div><div class="line" data-l></div></div>
+<div class="lay" id="sea1" aria-hidden="true"><div data-t></div><div class="line" data-l></div></div>
+<div class="try" id="try"><div><label for="extra">ואם נוציא עוד</label><output class="n" id="extraOut" for="extra"></output></div>
+<input type="range" id="extra" min="0" max="{{ data.goal // 2 }}" step="100" value="0"></div>
+</section>
+
+<section class="page bub" aria-label="לאן הלך">
+<h2 id="bubTitle"></h2><div id="sea"></div><div class="sheet" id="sheet" aria-live="polite"></div>
+</section>
+
+<section class="page duo" id="duo" aria-label="מי שילם"><svg><path id="goo" fill="#be185d"/></svg>
+<div><strong></strong><b class="big"></b><span></span></div><div><strong></strong><b class="big"></b><span></span></div></section>
+
+<section class="page wheel" id="p4" aria-label="השנה">
+<h2>השנה, חודש אחרי חודש</h2><div id="drum"></div><p id="why"></p><a class="more" href="/finances/statistics">לכל הנתונים המפורטים</a>
+</section>
+
+<section class="page wal" aria-label="מה מגיע">
+<h2 id="walTitle"></h2><b class="big" id="walBig"></b><p style="color:#b9b9c0" id="walNote"></p><div id="cards"></div>
+</section>
+</div>
+
+<div id="rail" role="slider" tabindex="0" aria-label="חודש" aria-orientation="vertical" aria-valuemin="1" aria-valuemax="{{ data.months|length }}"><div id="ticks"></div><div id="hud" aria-hidden="true"></div></div>
+
+<nav aria-label="מעבר בין דפים">
+<button id="prev" aria-label="הדף הקודם"><svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m7 3 7 7-7 7"/></svg></button>
+<div><b id="name"></b><span id="dots"></span></div>
+<button id="next" aria-label="הדף הבא"><svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m13 3-7 7 7 7"/></svg></button>
+</nav>
+<a id="close" href="/finances" aria-label="חזרה לכספים"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2 2l12 12M14 2 2 14"/></svg></a>
+<dialog id="goalBox"><form method="dialog" novalidate>
+<label for="goalInput">יעד הוצאות לחודש</label><input id="goalInput" type="number" inputmode="numeric" step="100">
+<p id="goalError" role="alert"></p><div><button type="submit">שמירה</button><button type="button" id="goalCancel">ביטול</button></div>
+</form></dialog>
+</main>
+<script type="application/json" id="flow-data">{{ data|tojson }}</script>
+<script src="/static/js/pages/finances-flow.js?v=20261221"></script>
+</body>
+</html>

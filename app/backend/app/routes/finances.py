@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from .. import db as _db
 from ..api.transactions import _invalidate_stats_cache
 from ..db import get_db_conn
-from ..services import fixed_income
+from ..services import fixed_income, flow
 from ..services import hebrew_dates as hd
 from ..services.people import default_account_id, find_person, household
 from ..templating import templates
@@ -1175,6 +1175,18 @@ async def delete_recurrence_inline(
 # -----------------------------
 # Finances: Statistics page
 # -----------------------------
+@router.get("/finances/flow", response_class=HTMLResponse)
+async def finances_flow(
+    request: Request,
+    month: str | None = None,
+    db_conn: sqlite3.Connection = Depends(get_db_conn),
+) -> HTMLResponse:
+    """כספים בדפדוף: the phone's trends page, full screen."""
+    return templates.TemplateResponse(
+        request, "finances/flow.html", {"request": request, "data": flow.build(db_conn, month=month)}
+    )
+
+
 @router.get("/finances/statistics", response_class=HTMLResponse)
 async def finances_statistics(
     request: Request,

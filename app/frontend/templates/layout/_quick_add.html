@@ -2,8 +2,8 @@
     Starts as a task on היום/חתונה/עוד and as an expense on כספים. -#}
 <div id="quick-add" class="qa-root" dir="rtl" hidden
      data-context="{{ 'renovation' if request.path.startswith('/renovation') else mobile_tab }}"
-     data-reload-on="{{ 'task' if request.path in ['/', '/wedding/tasks', '/renovation', '/renovation/tasks'] else '' }} {{ 'expense' if request.path == '/' or (request.path.startswith('/finances') and not request.path.startswith('/finances/backup')) else '' }}">
-    <div class="qa-scrim fixed inset-0" data-qa-close></div>
+     data-reload-on="{{ 'task' if request.path in ['/', '/wedding/tasks', '/renovation', '/renovation/tasks'] else '' }} {{ 'expense' if request.path == '/' or (request.path.startswith('/finances') and not request.path.startswith(('/finances/backup', '/finances/flow'))) else '' }}">
+    <div class="qa-scrim" data-qa-close></div>
     <div class="qa-sheet" role="dialog" aria-modal="true" aria-labelledby="qa-title" tabindex="-1">
         <div class="qa-handle" data-qa-handle aria-hidden="true"><span></span></div>
 

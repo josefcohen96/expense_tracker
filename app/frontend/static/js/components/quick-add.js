@@ -325,6 +325,9 @@
             saving = false;
             root.classList.remove('is-saving');
             close();
+            // A page that refreshes itself cancels this event and takes it from here.
+            var event = new CustomEvent('quick-add:saved', { cancelable: true, detail: { kind: kind } });
+            if (!document.dispatchEvent(event)) return;
             if (reloadOn.indexOf(kind) !== -1) {
                 location.reload();
             } else {

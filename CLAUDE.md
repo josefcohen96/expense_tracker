@@ -117,7 +117,7 @@ expense_tracker/
 │       │   ├── layout/              # Shared layout fragments (_icons.html = favicon / home-screen icon links)
 │       │   └── partials/            # Reusable partial HTML
 │       └── static/
-│           ├── css/main.css         # (+ workout.css, renovation.css, wealth.css: one page each, scoped)
+│           ├── css/main.css         # (+ workout.css, renovation.css, wealth.css, flow.css: one page each; quick-add.css: the sheet)
 │           ├── icons/               # App icon: icon.svg (source) + PNGs rendered from it
 │           ├── manifest.json        # Web app manifest (name, icons, colors)
 │           └── js/
@@ -154,7 +154,8 @@ expense_tracker/
   changes the page: היעד, לאן הלך, מי שילם, השנה, מה מגיע; dragging up / down changes the month on all of them. Every
   picture is drawn from one fractional month `m`, so it follows the finger. Up to 12 months ending now, all derived;
   only the goal is stored (`system_settings.monthly_expense_goal`, default 18,000, `PUT /api/statistics/goal`, edited
-  by tapping the goal line). `/finances/statistics` stays as the detailed page (desktop, and a link from השנה).
+  by tapping the goal line). The "+" in its bottom bar is the same quick-add sheet as the tab bar's; after an
+  expense the page reloads in place (`quick-add:saved` event). `/finances/statistics` stays as the detailed page (desktop, and a link from השנה).
 - Excel export and ZIP database backups
 - בלי לפתוח (`/more/shortcut`, Yosef and Karina only): an iPhone Shortcut adds an expense without opening the app.
   Each person gets two personal links, `/api/shortcut/{token}/categories` (JSON list of `"{emoji} {name}"` in the
